@@ -111,7 +111,7 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
   `--gain 1,1,0,0`처럼 축별 권한을 끌 수 있다.
 - 놓으면 그때 보정이 유지 오프셋으로 남는다. 리더 읽기가 끊겨도 유지하고, 다시 읽히면 그 자세에서 기준을 잡는다.
 - 출력 `<실험>/runs/base-v1/shared/<시나리오>__<시각>.npz` (멈추거나 못 끝내면 `.failed.npz`). 기본 정책 `base_c`, 잔차 `residual_c`,
-  사람 보정 `human_c`(잔차 정답, 유지 오프셋 포함), 합계 `policy_c`, 클러치·초기화 표시, 10 Hz 정책 관측 `obs`와 meta의 정책 경로·sha256·
+  사람 보정 `human_c`(유지 오프셋 포함, 잔차 정답 = `residual_c + human_c`), 합계 `policy_c`, 클러치·초기화 표시, 10 Hz 정책 관측 `obs`와 meta의 정책 경로·sha256·
   고정 이름·사람 보정 설정. 끝나면 `eval_isaac.json`(정책 실행기와 같은 오차, 명령 = 합계)과 `interventions.json`(클러치 횟수·시간, 초기화, 사람 보정 크기).
 - 리더 없이 확인: `--port COM3` 대신 `--mock` (사인파 리더, c로 클러치).
 

@@ -129,6 +129,38 @@ def test_shared_driver_records_labels_and_residual_frames():
     assert np.allclose(fr['label'], hc[np.array(rows['policy_tick'])])
 
 
+def test_residual_frames_label_adds_residual_output():
+    """잔차를 켜고 모은 기록: 정답 = 잔차 출력 + 사람 보정 (사람이 잔차 위에 더한 값까지)."""
+    scn = make_scn()
+    model = PartErrorModel(scn)
+    expert = ScriptedExpert(model, np.eye(4), np.random.default_rng(0))
+    clock = {'t': 0.0}
+
+    def human_input():
+        t = clock['t']
+        clutch = 1.0 <= t < 2.0
+        return pose(dz=12 * min(max(t - 1.0, 0.0), 0.5) / 0.5), clutch, False, None
+
+    drv = SharedDriver(RulePolicy('rule'), model, expert, HumanCorrection(pos_scale=0.25), human_input,
+                       residual=lambda obs, base_c: np.array([0.5, 0.0, 0.0, 0.0]), sensor_seed=1)
+    rows = {k: [] for k in ('t', 'policy_tick', 'clutch', 'human_c', 'residual_c', 'base_c', 'obs')}
+    for _ in range(300):
+        r = drv.step(DT, np.eye(4))
+        clock['t'] += DT
+        for k in rows:
+            rows[k].append(r[k] if k == 't' else r['extra'][k])
+        if drv.done:
+            break
+    fr = residual_frames(rows)
+    tick = np.array(rows['policy_tick'])
+    hc, rc = np.array(rows['human_c'])[tick], np.array(rows['residual_c'])[tick]
+    assert np.allclose(fr['label'], rc + hc) and np.allclose(fr['residual_c'], rc)
+    late = fr['t'] > 2.0
+    assert fr['label'][late, 0] == pytest.approx(0.5) and fr['label'][late, 1] == pytest.approx(3.0, abs=1e-6)
+    early = (fr['t'] > 0.15) & (fr['t'] < 1.0)                           # 잔차만 켜진 구간도 정답은 잔차 출력
+    assert np.allclose(fr['label'][early], [0.5, 0, 0, 0]) and fr['human'][early].all()
+
+
 def test_identify_policy_hash(tmp_path):
     p = tmp_path / 'policy.pt'
     p.write_bytes(b'abc')
