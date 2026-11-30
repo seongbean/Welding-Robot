@@ -16,7 +16,8 @@ docs/architecture.md "사람 개입"의 구현이다. 로봇 목표 보정 = 기
   돌아도 리더를 위로 들면 모재에서 멀어진다.
 - SharedDriver: learning.policy_driver.PolicyDriver에 사람 보정과 (선택) 잔차 모델을 더한 구동기.
   기록에 잔차 학습 정답과 개입 표시를 남긴다 (아래 RECORD_FIELDS).
-- residual_frames: 공유 제어 기록 → 잔차 모델 학습 프레임 (정책 주기 10 Hz, 보정 직전 구간 제외 표시).
+- residual_frames: 공유 제어 기록 → 잔차 모델 학습 프레임 (정책 주기 10 Hz, 정답 = 잔차 출력 + 사람 보정,
+  보정 직전 구간 제외 표시).
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ RECORD_FIELDS = {
     'policy_c': '로봇이 실제로 쓴 보정 합계 = base_c + residual_c + human_c [mm, mm, deg, deg] (평가의 명령 오차 기준)',
     'base_c': '고정한 기본 정책 보정 출력',
     'residual_c': '잔차 모델 출력 (없으면 0)',
-    'human_c': '적용 중인 사람 보정 = 유지 오프셋 + 클러치 중 변화량. 잔차 모델 정답 (초기화 뒤 0)',
+    'human_c': '적용 중인 사람 보정 = 유지 오프셋 + 클러치 중 변화량 (초기화 뒤 0). 잔차 모델 정답 = residual_c + human_c',
     'human_held': '유지 오프셋',
     'human_live': '이번 클러치 중 변화량 (축척·비율 적용 뒤, 한도 전)',
     'leader_delta': '클러치 기준 대비 리더 변화 원시값 [x, y, z mm, rx, ry, rz deg] (이음매 좌표, 축척 전)',
@@ -209,13 +210,18 @@ def intervention_stats(rows: dict) -> dict:
 def residual_frames(rows: dict, pre_drop_s: float = 2.0) -> dict:
     """공유 제어 기록 → 잔차 학습 프레임 (기본 정책을 부른 10 Hz 주기만).
 
-    반환: obs (n,61), base_c (n,4), label (n,4) = 그 주기의 적용 사람 보정(유지 오프셋 포함, 초기화 뒤 0),
-    clutch (n,), human (n,) 보정이 0이 아님, keep (n,) = 클러치를 누르기 직전 pre_drop_s 초가 아님
-    (사람이 어긋남을 보고도 아직 손대지 않은 구간이라 정답 0이 틀림), t (n,)."""
+    반환: obs (n,61), base_c (n,4), label (n,4) = 그 주기에 기본 정책 위에 실제로 적용된 보정
+    = 잔차 출력 + 적용 사람 보정 (유지 오프셋 포함, 초기화 뒤 사람 몫은 0). 잔차 없이 모은 기록은 사람 보정과 같고,
+    잔차를 켜고 모은 기록은 사람이 잔차 위에 더한 값까지 합친다 (docs/residual-imitation.md "정답").
+    residual_c (n,4) 그 주기의 잔차 출력 (기록에 없으면 0), clutch (n,), human (n,) 정답이 0이 아님,
+    keep (n,) = 클러치를 누르기 직전 pre_drop_s 초가 아님 (사람이 어긋남을 보고도 아직 손대지 않은 구간이라
+    정답이 틀릴 수 있음), t (n,)."""
     tick = np.asarray(rows['policy_tick']).astype(bool)
     t = np.asarray(rows['t'], dtype=float)
     clutch = np.asarray(rows['clutch']).astype(bool)
     h = np.asarray(rows['human_c'], dtype=float)
+    res = np.asarray(rows['residual_c'], dtype=float) if 'residual_c' in rows else np.zeros_like(h)
+    lab = res + h
     starts = t[np.flatnonzero(clutch[1:] & ~clutch[:-1]) + 1]
     if len(clutch) and clutch[0]:
         starts = np.r_[t[0], starts]
@@ -226,5 +232,5 @@ def residual_frames(rows: dict, pre_drop_s: float = 2.0) -> dict:
         drop |= (ti >= ts - pre_drop_s) & (ti < ts)
     drop &= np.abs(h[idx]).max(axis=1) < 1e-9 if len(idx) else drop    # 이미 보정 중(유지 오프셋)이면 남김
     return {'obs': np.asarray(rows['obs'], dtype=np.float32)[idx], 'base_c': np.asarray(rows['base_c'])[idx],
-            'label': h[idx], 'clutch': clutch[idx], 'human': np.abs(h[idx]).max(axis=1) > 1e-6,
-            'keep': ~drop, 't': ti}
+            'label': lab[idx], 'residual_c': res[idx], 'clutch': clutch[idx],
+            'human': np.abs(lab[idx]).max(axis=1) > 1e-6, 'keep': ~drop, 't': ti}

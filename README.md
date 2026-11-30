@@ -14,7 +14,7 @@
 | `common/` | 공용 코드 (산출물 경로 규약 `paths.py`) |
 | `tools/` | 하드웨어 점검 스크립트 (`leader_probe.py`, `so102_urdf_check.py`) |
 | `assets/isaac/` | Isaac Sim 장면 (`opti3_welding_scene/posco_torch.usd`) |
-| `docs/` | [아키텍처](docs/architecture.md), [설계 결정](docs/design-decisions.md), [산출물 규약](docs/outputs.md), [실험 기록](docs/experiments/README.md) |
+| `docs/` | [아키텍처](docs/architecture.md), [설계 결정](docs/design-decisions.md), [잔차 모방학습 설계](docs/residual-imitation.md), [산출물 규약](docs/outputs.md), [실험 기록](docs/experiments/README.md) |
 | `outputs/` | 실행 산출물 (git에 넣지 않음, [산출물 규약](docs/outputs.md)) |
 
 ## 빠른 시작
