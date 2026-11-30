@@ -10,6 +10,8 @@
 | `evaluate.py` | 열린 루프(기록 관측으로 예측) + 닫힌 루프(운동학, 정책이 직접 토치를 몸) 평가. 정책 자리에 `rule`/`rule-noprescan`을 주면 학습 없는 규칙 기준선 |
 | `report_evals.py` | 여러 `eval.json`을 표 하나로 (실험 워크플로 요약) |
 | `policy_driver.py` | Isaac 정책 실행기(`sim_bridge/policy_to_sim.py`)의 정책 구동과 실측 기준 닫힌 루프 오차 |
+| `shared_control.py` | 공유 제어 규칙(클러치, 유지 오프셋, 초기화, 축별 권한·한도), 구동기 `SharedDriver`, 잔차 학습 프레임 `residual_frames` (공유 제어 실행기 `sim_bridge/shared_to_sim.py`가 씀) |
+| `base_policy.py`, `base_policies.json` | 고정한 기본 정책(base-v1) 이름과 sha256 확인 ([docs/policies.md](../docs/policies.md)) |
 
 ## 관측과 행동
 
