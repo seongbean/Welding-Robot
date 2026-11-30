@@ -10,7 +10,7 @@
 | [20261123-kin-4fam](20261123-kin-4fam.md) | 파이프 원주 추가, 네 군 공용 MLP (운동학, 사용자 PC) | `outputs/experiments/20261123-kin-4fam/` | |
 | [20261119-butt-v](20261119-butt-v.md) | 맞대기 V홈 추가, 단차 대조와 보정 | | [44470621849](https://github.com/seongbean/Welding-Robot/actions/runs/44470621849), [44480051785](https://github.com/seongbean/Welding-Robot/actions/runs/44480051785), [44492062655](https://github.com/seongbean/Welding-Robot/actions/runs/44492062655) |
 | [20261119-corner](20261119-corner.md) | ㄱ자 코너 필릿 추가, T/코너 교차 학습·수량 대조 | | [44453804249](https://github.com/seongbean/Welding-Robot/actions/runs/44453804249), [44460136780](https://github.com/seongbean/Welding-Robot/actions/runs/44460136780) |
-| [20261118-t-start-zone](20261118-t-start-zone.md) | 남은 높이 오차 원인(시작 30 mm), 시작 구간 스캔 | | |
+| [20261118-t-start-zone](20261118-t-start-zone.md) | 남은 높이 오차 원인(시작 30 mm), 시작 구간 스캔 | | [44306322946](https://github.com/seongbean/Welding-Robot/actions/runs/44306322946) |
 | [20261118-t-quantity-perturb](20261118-t-quantity-perturb.md) | 학습 수량·섭동 비교 (T 330개) | | |
 | [20261118-t-isaac](20261118-t-isaac.md) | Isaac 기록으로 같은 비교 | `outputs/experiments/20261118-t-small/` | |
 | [20261118-t-profile](20261118-t-profile.md) | 단면 프로파일 입력 추가, 토치 자세 입력 제외 | `outputs/experiments/20261118-t-small/` | |
