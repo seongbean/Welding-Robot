@@ -100,7 +100,7 @@ C:\isaacsim\python.bat sim_bridge\isaac_opti3_receiver.py --lockstep
 :: 터미널 2
 set K=outputs\experiments\20261123-kin-4fam
 python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-tag base-v1 ^
-    --scenarios %K%\episodes --per-family 1 --port COM3 --exp 20261125-shared ^
+    --scenarios %K%\episodes --per-family 1 --port COM3 --exp 20261201-shared ^
     --follower-urdf C:\workspace\indy-ros2-jazzy\indy_description\urdf_files\opti3.urdf
 ```
 
