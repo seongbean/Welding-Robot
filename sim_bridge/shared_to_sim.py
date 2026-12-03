@@ -225,8 +225,8 @@ def main(argv=None):
                     help='grip = 리더 그리퍼를 쥐는 동안 ON, key = c 키로 켜고 끔 (--mock이면 key)')
     ap.add_argument('--grip-on', type=float, default=0.2, help='그리퍼 값(0 닫힘~1 열림)이 이 아래면 클러치 ON')
     ap.add_argument('--grip-off', type=float, default=0.3, help='클러치 ON에서 이 위로 올라가면 OFF')
-    ap.add_argument('--pos-scale', type=float, default=0.25, help='리더 이동 → 좌우·높이 보정 축척')
-    ap.add_argument('--ang-scale', type=float, default=0.5, help='리더 회전 → 작업각·진행각 보정 축척')
+    ap.add_argument('--pos-scale', type=float, default=0.1, help='리더 이동 → 좌우·높이 보정 축척')
+    ap.add_argument('--ang-scale', type=float, default=0.25, help='리더 회전 → 작업각·진행각 보정 축척')
     ap.add_argument('--gain', type=lambda s: floats(s, 4), default=[1.0] * 4,
                     help='축별 사람 권한 좌우,높이,작업각,진행각 (0~1, 값 하나면 모두)')
     ap.add_argument('--limit-mm', type=lambda s: floats(s, 2), default=[5.0, 5.0], help='좌우,높이 한도 [mm]')

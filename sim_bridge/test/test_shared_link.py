@@ -71,7 +71,7 @@ def test_shared_runner_records_intervention(tmp_path, monkeypatch):
     assert not files[0].name.endswith('.failed.npz')
     rec, _, meta = load_episode(str(files[0]))
     assert meta['runner'] == 'isaac_shared' and meta['policy'] == 'rule' and meta['clutch_source'] == 'key'
-    assert meta['human']['pos_scale'] == 0.25
+    assert meta['human']['pos_scale'] == 0.1
     clutch = rec['clutch'].astype(bool)
     assert clutch[0] and not clutch[-1] and rec['reset_event'].sum() == 1
     assert np.abs(rec['human_c']).max() > 0.01                   # mock 리더가 움직여 사람 보정이 생김
