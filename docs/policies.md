@@ -16,6 +16,8 @@
 
 ## Release 올리기 (한 번, 저장소 관리자)
 
+base-v1은 2026-11-30에 [base-policy-v1](https://github.com/seongbean/Welding-Robot/releases/tag/base-policy-v1)으로 올렸습니다 (`policy.pt`, `train_log.json`, `eval.json`, 받은 policy.pt의 sha256 일치 확인). 아래는 새 기본 정책을 올릴 때의 절차입니다.
+
 1. https://github.com/seongbean/Welding-Robot/releases/new 에서 태그 `base-policy-v1`(main에서 새로 만듦), 제목 `base-v1 기본 정책 (mlp_all)`.
 2. 설명에 위 표의 sha256과 출처 실험을 적고, PC의 `C:\workspace\Welding-Robot\outputs\experiments\20261123-kin-4fam\runs\mlp_all\policy.pt`를 첨부합니다
    (같은 폴더의 `train_log.json`, `eval.json`도 함께 두면 재현에 좋습니다).
