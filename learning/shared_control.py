@@ -62,12 +62,12 @@ def leader_delta(T: np.ndarray, T0: np.ndarray, R_ls: np.ndarray) -> np.ndarray:
 class HumanCorrection:
     """클러치·유지 오프셋·초기화 버튼 → 적용 사람 보정 [좌우 mm, 높이 mm, 작업각 deg, 진행각 deg].
 
-    pos_scale, ang_scale: 리더 변화 → 토치 보정 축척 (0.25면 리더 4 mm = 토치 1 mm).
+    pos_scale, ang_scale: 리더 변화 → 토치 보정 축척 (0.1이면 리더 10 mm = 토치 1 mm).
     gain: 축별 사람 권한 비율 0~1 (0이면 그 축은 사람이 못 바꿈).
     limit: 적용 보정 절댓값 한도. max_rate: 초당 최대 변화. reset_time: 초기화에 걸리는 시간 [s].
     leader_to_seam_rpy: 리더 베이스 → 이음매 좌표 회전 [rad]."""
 
-    def __init__(self, pos_scale: float = 0.25, ang_scale: float = 0.5, gain=(1.0, 1.0, 1.0, 1.0),
+    def __init__(self, pos_scale: float = 0.1, ang_scale: float = 0.25, gain=(1.0, 1.0, 1.0, 1.0),
                  limit=(5.0, 5.0, 10.0, 10.0), max_rate=(20.0, 20.0, 30.0, 30.0), reset_time: float = 1.0,
                  leader_to_seam_rpy=(0.0, 0.0, 0.0)):
         self.pos_scale, self.ang_scale = float(pos_scale), float(ang_scale)

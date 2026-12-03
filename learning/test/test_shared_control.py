@@ -53,7 +53,7 @@ def test_clutch_adds_then_holds_after_release():
 
 
 def test_reset_ramps_to_zero_without_jump():
-    h = HumanCorrection(reset_time=1.0)
+    h = HumanCorrection(pos_scale=0.25, reset_time=1.0)
     run(h, pose(), True, 1)
     run(h, pose(dz=16), True, 100)
     run(h, pose(dz=16), False, 5)
