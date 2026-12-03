@@ -5,6 +5,7 @@
 
 | 실험 ID | 내용 | 로컬 산출물 | GitHub 실행 |
 | --- | --- | --- | --- |
+| [20261125-shared](20261125-shared.md) | 공유 제어 첫 실기 리더 조작 (동작 확인, 클러치 늘 ON, 보정 포화 → 축척 0.1배) | `outputs/experiments/20261125-shared/` | |
 | [20261125-isaac-policy](20261125-isaac-policy.md) | 공용 MLP가 Isaac opti3를 직접 모는 닫힌 루프 (명령 = 운동학, 뚫음 없음) | `outputs/experiments/20261125-isaac-policy/` | |
 | [20261124-isaac-4fam](20261124-isaac-4fam.md) | 코너·V홈·파이프 Isaac 물리 검증 (1/5 묶음, 모두 통과, 필릿 배치 수정) | `outputs/experiments/20261124-isaac-4fam/` | |
 | [20261123-kin-4fam](20261123-kin-4fam.md) | 파이프 원주 추가, 네 군 공용 MLP (운동학, 사용자 PC) | `outputs/experiments/20261123-kin-4fam/` | |
