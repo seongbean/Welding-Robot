@@ -12,6 +12,7 @@
   python -m sim_errors.make_scenarios --batch --family butt_v --out batches/butt/           # 맞대기 V홈
   python -m sim_errors.make_scenarios --batch --family pipe_girth --out batches/pipe/       # 파이프 원주
   python -m sim_errors.make_scenarios --batch --scale 0.2 --exp 20261201-weave             # → outputs/experiments/<ID>/batch
+  python -m sim_errors.make_scenarios --batch --cam-bias 0,0.5,1,0 --out ...   # 손목 카메라 보정 오차를 모든 시나리오에
 
 --family는 config families 섹션의 시편군을 고른다 (기본 = geometry.joint, 지금은 fillet_t).
 T 필릿이 아닌 시편군의 묶음 파일 이름에는 군 머리말(corner_, butt_, pipe_)이 붙어, 여러 군 에피소드를 한 폴더에 섞어도
@@ -26,6 +27,7 @@ T 필릿이 아닌 시편군의 묶음 파일 이름에는 군 머리말(corner_
 from __future__ import annotations
 
 import argparse
+import copy
 import os
 import sys
 
@@ -35,7 +37,8 @@ import yaml
 from common import paths
 
 from .part_errors import (JOINTS, KINDS, SINGLE_ERRORS, episode_meta, family_cfg, next_pass, sample_scenario,
-                          save_scenario, scale_cfg, signature, single_error, single_in_range, single_names, summarize, zero_errors)
+                          save_scenario, scale_cfg, set_cam_bias, signature, single_error, single_in_range, single_names,
+                          summarize, zero_errors)
 
 # 시편군 → 묶음 파일 머리말, 난수 열쇠 (T 필릿은 예전과 같은 이름·난수를 유지)
 FAMILY_PREFIX = {'fillet_t': '', 'fillet_corner': 'corner_', 'butt_v': 'butt_', 'pipe_girth': 'pipe_'}
@@ -62,15 +65,20 @@ def main(argv=None):
     ap.add_argument('--batch', action='store_true', help='학습용 묶음 (config episode 섹션)')
     ap.add_argument('--scale', type=float, default=1.0, help='--batch 개수 배율 (예: 0.2 = 1/5)')
     ap.add_argument('--counts', help='--batch 개수 직접 지정 clean,single,mixed,hard (예: 4,13,20,4)')
+    ap.add_argument('--cam-bias', type=lambda v: [float(x) for x in v.split(',')], metavar='좌우,높이,작업각,진행각',
+                    help='손목 카메라 외부 보정 오차 [mm, mm, deg, deg]를 모든 시나리오에 같게 넣는다 '
+                         '(기본 정책이 틀리는 오차, 예: 0,0.5,1,0). 난수 순서는 그대로')
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    if args.cam_bias is not None and len(args.cam_bias) != 4:
+        ap.error('--cam-bias는 좌우,높이,작업각,진행각 4개')
     if not args.out:
         args.out = str(paths.exp_dir(args.exp, 'batch') if args.exp else paths.scratch_dir('scenarios'))
     if not args.summary_only:
         paths.record_stage(args.exp, 'make_scenarios', out=args.out, config=args.config,
                            config_sha256=paths.file_sha256(args.config), family=args.family, seed=args.seed,
                            batch=args.batch, scale=args.scale, counts=args.counts, single=args.single, n=args.n,
-                           passes=args.passes)
+                           passes=args.passes, cam_bias=args.cam_bias)
 
     with open(args.config, encoding='utf-8') as f:
         cfg = family_cfg(yaml.safe_load(f), args.family)
@@ -90,7 +98,7 @@ def main(argv=None):
                 scn = next_pass(scn, cfg, rng)
             rows.append(summarize(scn))
             if not args.summary_only:
-                save_scenario(scn, os.path.join(args.out, f'part{i:04d}_pass{p}.json'))
+                save_scenario(_bias(scn, args), os.path.join(args.out, f'part{i:04d}_pass{p}.json'))
 
     keys = list(rows[0])
     print(f'시나리오 {len(rows)}개 (모재 {args.n} × 패스 {args.passes}) 정답 크기 백분위')
@@ -100,6 +108,13 @@ def main(argv=None):
         print(f'{k:<24}' + ''.join(f'{x:8.2f}' for x in np.percentile(v, [1, 50, 99]).tolist() + [v.max()]))
     if not args.summary_only:
         print(f'저장: {os.path.abspath(args.out)}')
+
+
+def _bias(scn: dict, args) -> dict:
+    """--cam-bias를 줬으면 시나리오에 손목 카메라 보정 오차를 넣는다 (사본)."""
+    if getattr(args, 'cam_bias', None) is None:
+        return scn
+    return set_cam_bias(copy.deepcopy(scn), args.cam_bias)
 
 
 def _pick(i: int, ratio: float) -> bool:
@@ -158,7 +173,7 @@ def write_batch(cfg: dict, args) -> None:
     batch = make_batch(cfg, counts, args.seed)
     os.makedirs(args.out, exist_ok=True)
     for name, scn in batch:
-        save_scenario(scn, os.path.join(args.out, name))
+        save_scenario(_bias(scn, args), os.path.join(args.out, name))
     print(f'학습용 묶음 {len(batch)}개 ({cfg["geometry"]["joint"]}) → {os.path.abspath(args.out)}')
     print(f'{"강도":<8}{"개수":>6}{"위빙":>6}{"직선":>6}{"섭동":>6}{"학습":>6}{"검증":>6}{"시험":>6}')
     for kind in KINDS:
@@ -179,7 +194,7 @@ def write_single(cfg: dict, args) -> None:
     os.makedirs(args.out, exist_ok=True)
     print('기대 정답 (토치가 s에 있을 때): 좌우 e_y / 높이 e_z [mm], 작업각 / 진행각 [deg], 틈새 / 가접 [mm]')
     for name in names:
-        scn = single_error(base, name)
+        scn = _bias(single_error(base, name), args)
         path = os.path.join(args.out, f'single_{name}.json')
         save_scenario(scn, path)
         print(f'\n{name} ({SINGLE_ERRORS[name][0]}) → {path}')

@@ -10,7 +10,9 @@
 | `evaluate.py` | 열린 루프(기록 관측으로 예측) + 닫힌 루프(운동학, 정책이 직접 토치를 몸) 평가. 정책 자리에 `rule`/`rule-noprescan`을 주면 학습 없는 규칙 기준선 |
 | `report_evals.py` | 여러 `eval.json`을 표 하나로 (실험 워크플로 요약) |
 | `policy_driver.py` | Isaac 정책 실행기(`sim_bridge/policy_to_sim.py`)의 정책 구동과 실측 기준 닫힌 루프 오차 |
-| `shared_control.py` | 공유 제어 규칙(클러치, 유지 오프셋, 초기화, 축별 권한·한도), 구동기 `SharedDriver`, 잔차 학습 프레임 `residual_frames` (공유 제어 실행기 `sim_bridge/shared_to_sim.py`가 씀) |
+| `shared_control.py` | 공유 제어 규칙(클러치, 유지 오프셋, 초기화, 축별 권한·한도), 구동기 `SharedDriver`(잔차 + 사람 합계 한도·변화율, 잔차 사건, 기록 필드), 잔차 학습 프레임 `residual_frames`, 묶음 정답 `chunk_labels` (공유 제어 실행기 `sim_bridge/shared_to_sim.py`가 씀) |
+| `virtual_operator.py` | 가상 작업자: 실제 이음매 대비 토치 어긋남(특권 정보)을 지연·문턱을 두고 보고 리더를 움직여 보정. 성격 묶음 `standard`, `eager`, `lazy`, `random` |
+| `shared_kinematic.py` | 운동학 공유 제어 실행기: Isaac 없이 고정 기본 정책 + 가상 작업자로 합성 개입 에피소드를 만들고 오차·개입을 요약 |
 | `base_policy.py`, `base_policies.json` | 고정한 기본 정책(base-v1) 이름과 sha256 확인 ([docs/policies.md](../docs/policies.md)) |
 
 ## 관측과 행동
@@ -85,6 +87,35 @@ GitHub Actions의 "Experiment" 워크플로(`.github/workflows/experiment.yml`)�
 - 닫힌 루프 평가는 로봇이 명령을 바로 따라간다고 가정한다. Isaac 추종 오차는 들어가지 않는다.
   Isaac에서 정책이 직접 opti3를 모는 닫힌 루프는 `sim_bridge/policy_to_sim.py` ([sim_bridge/README.md](../sim_bridge/README.md) "학습 정책으로 몰기").
 
+### 합성 개입 에피소드 (운동학 공유 제어)
+
+잔차 모델 사전학습용 데이터다 ([docs/residual-imitation.md](../docs/residual-imitation.md) "데이터 부족 대응"). 고정 기본 정책(base-v1,
+[docs/policies.md](../docs/policies.md))이 용접하고, 가상 작업자가 Isaac 화면을 보는 사람처럼 실제 이음매 대비 토치 어긋남을 보고
+리더를 움직인다. 리더 입력은 실제 리더와 같은 공유 제어 규칙(축척 0.1·0.25, 한도 ±5 mm·±10°, 초당 20 mm·30°, 클러치,
+유지 오프셋, 초기화 버튼)을 거치고, 기록 형식은 Isaac 공유 제어(`sim_bridge/shared_to_sim.py`)와 같다. 로봇은 명령을 바로 따라간다고
+가정한다(운동학 평가와 같음). 첫 잔차 실험은 손목 카메라 외부 보정 오차(높이 0.5 mm, 작업각 1°)를 모든 에피소드에 같게 넣는다.
+
+```bat
+set K=outputs\experiments\20261123-kin-4fam
+set E=2026MMDD-residual-cam
+python -m learning.shared_kinematic --policy %K%\runs\mlp_all\policy.pt --base-tag base-v1 --scenarios %K%\episodes ^
+    --split train --cam-bias 0,0.5,1,0 --operator standard --exp %E% --jobs 8
+python -m learning.shared_kinematic --policy %K%\runs\mlp_all\policy.pt --base-tag base-v1 --scenarios %K%\episodes ^
+    --split test --cam-bias 0,0.5,1,0 --operator none --exp %E% --run base-v1-none --jobs 8
+```
+
+- 출력: `<실험>/runs/<--run>/shared_kin/<시나리오>.npz`, 오차 요약 `eval_shared.json`(시편군별, 명령 오차 = 운동학 평가 정의),
+  개입 요약 `interventions.json`. 이미 있는 기록은 건너뛰므로 멈춘 뒤 같은 명령으로 이어진다. `--report-only --out <폴더>`로 요약만.
+- `--operator none`은 개입 없이 기본 정책만 돈다 (잔차 비교의 R0). `--operator mix:eager,lazy`는 에피소드마다 두 성격 중 하나 (두 번째 실험).
+- 작업자 난수와 단면 센서 노이즈는 시나리오 이름(+ `--seed`)으로 정해져, 다시 돌려도 같은 개입이 나온다.
+- 잔차 학습 프레임은 `learning.shared_control.residual_frames(기록)`(정답 = 기본 정책 위에 실제로 더한 `shared_c`), 묶음 정답은
+  `chunk_labels`. 잔차 학습 코드(`train_residual.py`)는 다음 단계.
+- 시간: 에피소드 하나에 CPU 한 코어로 20~40초 (클라우드 4코어에서 12개 1분 50초).
+
+가상 작업자(`standard`)는 어긋남을 0.5초 늦게 0.5초 평균으로 보고, 좌우·높이 0.3 mm 또는 작업각·진행각 0.7°를 넘으면 클러치를 쥐고
+넘은 축만 0.9배 되돌린 뒤(시간 상수 0.6초) 결과를 보고 다시 고치거나 놓는다. 유지 오프셋이 오히려 어긋남을 만들면(원인이 지남)
+초기화 버튼을 누른다. 리더 손떨림(위치 1 mm, 회전 0.5°)은 축척을 거쳐 토치 보정 잡음이 된다. 다른 성격과 범위는 `virtual_operator.py`.
+
 ## 실험 결과
 
 실험별 결과 기록은 [docs/experiments/](../docs/experiments/README.md)로 옮겼습니다 (2026-11-25).
@@ -96,5 +127,5 @@ GitHub Actions의 "Experiment" 워크플로(`.github/workflows/experiment.yml`)�
 - 이전 Isaac 기록은 `python -m sim_errors.resense`로 지금 센서 설정(스캔 포함)을 넣은 뒤 다시 변환한다.
 - Isaac 기록(코너·V홈·파이프 1/5 묶음, [20261124-isaac-4fam](../docs/experiments/20261124-isaac-4fam.md))으로 학습·평가해 운동학 결과와 비교.
 - 공용 MLP의 Isaac 닫힌 루프는 끝났다(시험 240개 모두 완료, 명령 오차 = 운동학, 뚫음 없음, [20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)). 남은 것: 같은 실행기로 규칙 기준선.
-- 공유 제어 실행기(`sim_bridge/shared_to_sim.py`, 규칙은 `learning/shared_control.py`)로 base-v1 위 개입 에피소드를 모은 뒤, `residual_frames`로 뽑은 프레임(정답 = 잔차 출력 + 사람 보정)으로 잔차 모델을 학습한다 (학습 코드는 다음 단계). MLP 잔차를 기준선으로 Diffusion·ACT 묶음 잔차와 비교하는 설계는 [docs/residual-imitation.md](../docs/residual-imitation.md).
+- 공유 제어 실행기(`sim_bridge/shared_to_sim.py`, 규칙은 `learning/shared_control.py`)와 운동학 공유 제어 실행기(`shared_kinematic.py`, 가상 작업자)로 base-v1 위 개입 에피소드를 모은 뒤, `residual_frames`로 뽑은 프레임(정답 = 기본 정책 위에 실제로 더한 보정)으로 잔차 모델을 학습한다 (학습 코드는 다음 단계). MLP 잔차를 기준선으로 Diffusion·ACT 묶음 잔차와 비교하는 설계는 [docs/residual-imitation.md](../docs/residual-imitation.md).
 - 파이프의 다른 자세(관 아래쪽까지 5G 전체, 세운 관 2G).
