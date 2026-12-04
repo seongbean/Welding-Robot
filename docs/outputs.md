@@ -15,6 +15,8 @@ outputs/
 │   ├── episodes_isaac/<시편군>/       Isaac 에피소드 .npz + batch_report.json (run_batch.py)
 │   ├── data/                         frames.npz, splits.json, lerobot/ (learning.to_lerobot)
 │   ├── runs/<정책>/                  policy.pt, train_log.json, eval.json (learning.train_bc, evaluate)
+│   ├── captures/<시편군>/            고정 셀 카메라 캡처 .npz (seam_path.synth, Isaac 렌더)
+│   ├── icp/                          icp_report.json, icp_report.md (seam_path.compare)
 │   └── report.md                     표 (learning.run_experiment)
 ├── ci/<GitHub 실행 ID>/<정책>/        내려받은 실험 워크플로 결과 (eval.json, train_log.json)
 └── scratch/                          단독 시나리오·디버그. 지워도 되는 것

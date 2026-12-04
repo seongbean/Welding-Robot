@@ -35,6 +35,8 @@ LAYOUT = {
     'episodes_isaac': 'episodes_isaac',  # Isaac 에피소드, 시편군별 하위 폴더
     'data': 'data',                      # frames.npz, splits.json, lerobot/ (learning.to_lerobot)
     'runs': 'runs',                      # <정책>/policy.pt, train_log.json, eval.json
+    'captures': 'captures',              # 고정 셀 카메라 캡처 .npz, 시편군별 하위 폴더 (seam_path.synth, Isaac 렌더)
+    'icp': 'icp',                        # icp_report.json, icp_report.md (seam_path.compare)
 }
 
 _EXP_ID = re.compile(r'^\d{8}-[a-z0-9][a-z0-9_.-]*$')
