@@ -112,6 +112,13 @@ def _normalize(v, axis=-1):
     return v / np.linalg.norm(v, axis=axis, keepdims=True)
 
 
+def fit_plane(pts) -> tuple[np.ndarray, np.ndarray]:
+    """점 (n,3)에 평면 맞춤: (중심, 단위 법선). 법선 부호는 정하지 않는다."""
+    pts = np.asarray(pts, dtype=float)
+    c = pts.mean(axis=0)
+    return c, np.linalg.svd(pts - c, full_matrices=False)[2][-1]
+
+
 # 명목 이음매 좌표계 (모재 좌표계 기준): x 진행, z = 바닥 법선(0,0,1)과 웹 법선(0,-1,0)의 이등분, y = z × x
 R_SEAM_NOM = np.array([[1.0, 0.0, 0.0],
                        [0.0, 1 / math.sqrt(2), -1 / math.sqrt(2)],
@@ -551,14 +558,13 @@ class PartErrorModel:
                 meas[k] = self.section_fit(float(sp), 0.0, rng)
         return s_pts, meas
 
-    def section_fit(self, s_look: float, s_arc: float, rng: np.random.Generator | None = None) -> np.ndarray:
-        """s_look 위치 단면 패치의 평면 맞춤 측정 (laser 설명 참고). rng=None이면 노이즈·구멍 없음."""
+    def section_points(self, s_look: float, s_arc: float) -> dict:
+        """s_look 위치 단면 패치에서 센서가 보는 두 판 면 위의 실제 점 (로봇 베이스 기준, 노이즈 없음).
+        반환: base, web (n,3), gap (실제 틈새), s_pts (패치 점 진행도), a (패치 이음매 방향 거리)."""
         se = self.scn['sensors']
         along = se.get('laser_patch_along', 0.01)
         across = se.get('laser_patch_across', 0.015)
         step = se.get('laser_point_step', 0.001)
-        sig = se.get('laser_point_noise', 0.0) if rng is not None else 0.0
-        drop = se.get('laser_point_dropout', 0.0) if rng is not None else 0.0
         a = np.arange(-along / 2, along / 2 + 1e-9, step)
         s_pts = s_look + a / self.L
         if not self.pipe:     # 판은 이음매 끝에서 끝나고, 관은 둘레를 따라 이어진다
@@ -574,6 +580,17 @@ class PartErrorModel:
             r = np.arange(step, across + 1e-9, step)
             base = (P[:, None, :] + ub[:, None, :] * r[None, :, None]).reshape(-1, 3)
             web = (P[:, None, :] + uw[:, None, :] * (gap + r)[None, :, None]).reshape(-1, 3)   # 틈새 위로만 보임
+        return {'base': base, 'web': web, 'gap': gap, 's_pts': s_pts, 'a': a}
+
+    def section_fit(self, s_look: float, s_arc: float, rng: np.random.Generator | None = None) -> np.ndarray:
+        """s_look 위치 단면 패치의 평면 맞춤 측정 (laser 설명 참고). rng=None이면 노이즈·구멍 없음."""
+        se = self.scn['sensors']
+        across = se.get('laser_patch_across', 0.015)
+        step = se.get('laser_point_step', 0.001)
+        sig = se.get('laser_point_noise', 0.0) if rng is not None else 0.0
+        drop = se.get('laser_point_dropout', 0.0) if rng is not None else 0.0
+        sp = self.section_points(s_look, s_arc)
+        base, web, gap, s_pts, a = sp['base'], sp['web'], sp['gap'], sp['s_pts'], sp['a']
         planes = []
         for pts in (base, web):
             if rng is not None:
@@ -582,9 +599,23 @@ class PartErrorModel:
                     pts = pts[rng.uniform(size=len(pts)) >= drop]
             if len(pts) < 6:
                 return np.full(5, np.nan)
-            c = pts.mean(axis=0)
-            n = np.linalg.svd(pts - c, full_matrices=False)[2][-1]
-            planes.append((c, n))
+            planes.append(fit_plane(pts))
+        g = gap + (rng.normal(scale=se['laser_noise']) if rng is not None else 0.0)
+        tops = None
+        if self.butt:
+            tops = self._butt_tops(s_pts, s_arc, across, step, sig, drop, rng)
+            if tops is None:
+                return np.full(5, np.nan)
+        out = self.section_from_planes(s_look, planes, g, tops, float(np.mean(a ** 2)))
+        out[1] += float(self.tack_height([s_look])[0])
+        return out
+
+    def section_from_planes(self, s_look: float, planes, g: float, tops=None, a2_mean: float = 0.0) -> np.ndarray:
+        """맞춘 두 판 평면 [(중심, 법선) 바닥/왼쪽, 웹/오른쪽] + 잰 틈새 g → [좌우, 높이, 틈새, 작업각, 진행각] (가접 제외, 손목 카메라 보정 오차 cam_bias 포함).
+
+        로봇이 아는 값(추정 경로, CAD 치수)만 쓴다. section_fit(시뮬 점)과 렌더 depth 점군(depth_section.py)이 같이 쓴다.
+        tops: 맞대기 홈 양옆 판 윗면 점 평균 (왼쪽, 오른쪽) - 단차 측정용. a2_mean: 패치 점의 이음매 방향 거리 제곱 평균
+        (파이프 곡률 보정)."""
         (cb, nb_f), (cw, nw_f) = planes
         # 법선 방향은 추정 모재 좌표계로 정함 (로봇이 아는 값): 필릿 바닥 판 +z, 웹 판 -y / 맞대기 왼쪽 +y, 오른쪽 -y
         Re_part = self.T_est[:3, :3]
@@ -605,28 +636,32 @@ class PartErrorModel:
         z = bis - (bis @ d) * d
         z /= np.linalg.norm(z)
         R_m = np.stack([d, np.cross(z, d), z], axis=-1)
-        g = gap + (rng.normal(scale=se['laser_noise']) if rng is not None else 0.0)
         if self.butt:
             # 두 개선 면의 교선(꼭짓점)은 틈새가 있으면 루트보다 아래에 있다: 잰 틈새와 잰 개선각으로 루트 높이로 올린다
             half = (math.pi - math.acos(float(np.clip(nb_f @ nw_f, -1.0, 1.0)))) / 2
             root = root + z * max(0.0, g) / 2 / max(1e-3, math.tan(half))
             # 단차: 두 개선 면 교선은 단차 h만큼 옆으로 밀린다(-h·tan(개선각)/2). 홈 양옆 판 윗면 높이 차로 h를 재서 되돌린다
-            h_meas = self._butt_top_step(s_pts, s_arc, z, across, step, sig, drop, rng)
-            if h_meas is None:
-                return np.full(5, np.nan)
+            h_meas = float((tops[1] - tops[0]) @ z)
             root = root + np.cross(z, d) * h_meas * math.tan(half) / 2
             if self.pipe:
                 # 곡률: 패치 안 점들이 호를 따라 휘어 맞춘 평면이 패치 가운데 루트보다 평균 a²/(2r)만큼 안쪽에 놓인다.
                 # 로봇이 아는 CAD 루트 반지름으로 되돌린다 (이음매 방향 패치 반폭 5 mm, r 151 mm에서 0.03 mm)
-                root = root + z * float(np.mean(a ** 2)) / (2 * self.scn['geometry']['radius'])
+                root = root + z * a2_mean / (2 * self.scn['geometry']['radius'])
         e = R_e.T @ (root - p_e)
         rv = R_to_rotvec(R_e.T @ R_m)
-        tack = float(self.tack_height([s_look])[0])
-        b = cam_bias(self.scn)       # 손목 카메라 외부 보정 오차: 매 측정에 같은 치우침 (노이즈 유무와 상관없음)
-        return np.array([e[1] + b[0], e[2] + tack + b[1], max(0.0, g), rv[0] + b[2], rv[1] + b[3]])
+        # 손목 카메라 외부 보정 오차: 매 측정에 같은 치우침 (노이즈 유무와 상관없음). 계산 단면과 렌더 depth 단면이
+        # 같은 카메라를 쓰므로 둘이 같이 쓰는 이 자리에서 더한다 (compare_depth의 렌더 − 계산 차이에 나타나지 않게)
+        b = cam_bias(self.scn)
+        return np.array([e[1] + b[0], e[2] + b[1], max(0.0, g), rv[0] + b[2], rv[1] + b[3]])
 
     def _butt_top_step(self, s_pts, s_arc, z, across, step, sig, drop, rng):
-        """맞대기 단차 측정: 홈 양옆 판 윗면(홈 위 모서리에서 바깥으로 across)의 점 평균 높이 차 (오른쪽 - 왼쪽, z 방향).
+        """맞대기 단차 측정: 홈 양옆 판 윗면 점 평균 높이 차 (오른쪽 - 왼쪽, z 방향). 실패면 None."""
+        tops = self._butt_tops(s_pts, s_arc, across, step, sig, drop, rng)
+        return None if tops is None else float((tops[1] - tops[0]) @ z)
+
+    def _butt_tops(self, s_pts, s_arc, across, step, sig, drop, rng):
+        """맞대기 단차 측정용: 홈 양옆 판 윗면(홈 위 모서리에서 바깥으로 across)의 점 평균 (왼쪽, 오른쪽).
+        단차 = 두 평균의 높이 차 (오른쪽 - 왼쪽, 맞춘 이음매 z 방향, section_from_planes).
         각변형은 아크 뒤에서만 생기고 대칭 각변형은 양쪽이 같이 올라가므로, 토치 앞 측정에서는 거의 단차만 남는다."""
         g = self.scn['geometry']
         h = g['thickness'] - g['root_face']
@@ -645,7 +680,7 @@ class PartErrorModel:
             if len(pts) < 3:
                 return None
             tops.append(pts.mean(axis=0))
-        return float((tops[1] - tops[0]) @ z)
+        return tops
 
     def _butt_face_points(self, P, tx, nL, nR, gap, across, step, s_pts):
         """맞대기 두 개선 면 위의 점 (로봇 베이스 기준). 루트 끝에서 위로 면을 따라 across까지 (면 길이를 넘지 않음)."""

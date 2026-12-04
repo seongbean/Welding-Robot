@@ -5,7 +5,7 @@
   outputs/
     experiments/<YYYYMMDD>-<이름>/   시나리오 묶음 하나 = 실험 하나
       manifest.json                  단계마다 커밋·명령·시각을 덧붙임 (write_manifest)
-      batch/ reach/ episodes/ episodes_isaac/<시편군>/ data/ runs/<정책>/ report.md
+      batch/ reach/ episodes/ episodes_isaac/<시편군>/ data/ runs/<정책>/ depth/ report.md
     ci/<GitHub 실행 ID>/<정책>/      내려받은 CI 평가
     scratch/                         단독 시나리오·디버그용
 
@@ -37,6 +37,7 @@ LAYOUT = {
     'runs': 'runs',                      # <정책>/policy.pt, train_log.json, eval.json
     'captures': 'captures',              # 고정 셀 카메라 캡처 .npz, 시편군별 하위 폴더 (seam_path.synth, Isaac 렌더)
     'icp': 'icp',                        # icp_report.json, icp_report.md (seam_path.compare)
+    'depth': 'depth',                    # 렌더 depth 기록 wrist/, fixed/, compare.json (receiver --depth-out)
 }
 
 _EXP_ID = re.compile(r'^\d{8}-[a-z0-9][a-z0-9_.-]*$')

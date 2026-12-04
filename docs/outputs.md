@@ -19,6 +19,7 @@ outputs/
 │   │   └── shared_kin/               운동학 공유 제어 기록, eval_shared.json (learning.shared_kinematic)
 │   ├── captures/<시편군>/            고정 셀 카메라 캡처 .npz (seam_path.synth, Isaac 렌더)
 │   ├── icp/                          icp_report.json, icp_report.md (seam_path.compare)
+│   ├── depth/                        렌더 depth wrist/·fixed/ .npz, compare.json (receiver --depth-out, sim_errors.compare_depth)
 │   └── report.md                     표 (learning.run_experiment)
 ├── ci/<GitHub 실행 ID>/<정책>/        내려받은 실험 워크플로 결과 (eval.json, train_log.json)
 └── scratch/                          단독 시나리오·디버그. 지워도 되는 것
@@ -52,6 +53,7 @@ python -m learning.run_experiment --exp $E --jobs 8                         # �
 - `train_bc --exp`는 `--run <정책 이름>`이 있어야 출력 폴더를 정합니다.
 - `evaluate --exp`에서 경로가 아닌 정책 이름(`mlp_all`)은 `runs/<이름>/policy.pt`, 규칙 기준선(`rule`)은 `runs/rule/`.
 - `run_experiment --exp`는 하위 단계에도 `--exp`를 넘겨 같은 manifest에 기록합니다.
+- `isaac_opti3_receiver.py --exp`는 렌더 depth 기록(`depth/`)에만 쓰고, `compare_depth --exp`는 `depth/`와 `episodes_isaac/`을 읽습니다.
 
 ## git에 넣는 것과 넣지 않는 것
 

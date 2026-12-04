@@ -1,0 +1,104 @@
+"""sim_bridge/depth_capture.py (Isaac 쪽 depth 기록)의 좌표 규약·파일 형식 시험.
+
+Isaac 대신 pxr(usd-core)로 실제 장면(posco_torch.usd + depth_cameras.usda)을 열고, Replicator는 가짜로 바꾼다.
+가짜 camera_params는 USD 카메라 프림의 월드 자세로 cameraViewTransform을 만든다 (Replicator와 같은 행벡터 규약).
+pxr가 없으면 (CI) 건너뛴다.
+"""
+import json
+import os
+import sys
+import types
+
+import numpy as np
+import pytest
+
+pxr = pytest.importorskip('pxr')
+from pxr import Usd, UsdGeom  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+
+from sim_errors import depth_camera as dc  # noqa: E402
+from sim_errors.part_errors import PartErrorModel, family_cfg, sample_scenario  # noqa: E402
+
+
+class _Annot:
+    def __init__(self, name, stage):
+        self.name, self.stage, self.rp = name, stage, None
+
+    def attach(self, rps):
+        self.rp = rps[0]
+
+    def get_data(self):
+        path, (w, h) = self.rp.path, self.rp.res
+        if self.name == 'distance_to_image_plane':
+            return np.full((h, w), 0.12, dtype=np.float32)
+        M = UsdGeom.Xformable(self.stage.GetPrimAtPath(path)).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+        T = np.array(M, dtype=float).T                       # 월드 기준 USD 카메라 자세
+        view = np.linalg.inv(T).T                            # 월드→카메라, 행벡터 규약
+        return {'cameraViewTransform': view.ravel(), 'cameraProjection': np.eye(4).ravel()}
+
+
+def _fake_rep(stage):
+    class RP:
+        def __init__(self, path, res):
+            self.path, self.res = path, res
+            self.hydra_texture = types.SimpleNamespace(set_updates_enabled=lambda on: None)
+
+    rep = types.ModuleType('omni.replicator.core')
+    rep.create = types.SimpleNamespace(render_product=lambda path, res: RP(path, res))
+    rep.AnnotatorRegistry = types.SimpleNamespace(get_annotator=lambda name: _Annot(name, stage))
+    rep.orchestrator = types.SimpleNamespace(set_capture_on_play=lambda on: None)
+    return rep
+
+
+def test_rig_conventions_and_files(tmp_path, monkeypatch):
+    stage = Usd.Stage.Open(os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'posco_torch.usd'))
+    omni = types.ModuleType('omni')
+    omni.replicator = types.ModuleType('omni.replicator')
+    rep = _fake_rep(stage)
+    omni.replicator.core = rep
+    monkeypatch.setitem(sys.modules, 'omni', omni)
+    monkeypatch.setitem(sys.modules, 'omni.replicator', omni.replicator)
+    monkeypatch.setitem(sys.modules, 'omni.replicator.core', rep)
+    from sim_bridge.depth_capture import DepthRig, scene_matrix
+
+    T_wb = scene_matrix(stage, '/World/indy/link0')
+    rig = DepthRig(stage, T_wb, str(tmp_path), dc.spec(dc.WRIST, period=0.5, roi=64), dc.FIXED,
+                   hide_paths=['/World/teleop_marker'], settle_steps=3, log=lambda *a: None)
+    assert stage.GetPrimAtPath(dc.WRIST_PRIM).IsValid() and stage.GetPrimAtPath(dc.FIXED_PRIM).IsValid()
+
+    cfg = __import__('yaml').safe_load(open(os.path.join(REPO, 'sim_errors', 'config', 'part_errors.yaml'), encoding='utf-8'))
+    scn = sample_scenario(family_cfg(cfg), np.random.default_rng(0), 0)
+    model = PartErrorModel(scn)
+    workpiece = types.SimpleNamespace(path='/x/t_0001.json', model=model)
+    # 지금 장면(USD 기본 자세)의 tcp에서 툴 자세 = 보낸 목표라고 둔다
+    T_btcp = np.linalg.inv(T_wb) @ scene_matrix(stage, '/World/indy/link6/tcp')
+    T_tool = T_btcp @ dc.T_tcp_tool()
+    from sim_errors.part_errors import R_to_quat_xyzw
+    target = list(T_tool[:3, 3]) + list(R_to_quat_xyzw(T_tool[:3, :3]))
+    world = types.SimpleNamespace(render=lambda: None)
+    for k in range(40):
+        rig.on_packet({'scene': {'phase': 'weld', 's_arc': 0.01 * k}, 'reset_id': 7, 'target': target}, workpiece)
+        rig.after_step(world, k + 1, (k + 1) / 60.0, np.zeros(6))
+    rig.flush()
+    # 숨겼던 프림은 세션 층 값만 지워 원래 상태로 돌아감 (그사이 루트 층에서 보이게 바꾼 것도 살아 있음)
+    assert UsdGeom.Imageable(stage.GetPrimAtPath('/World/indy')).ComputeVisibility() == UsdGeom.Tokens.inherited
+
+    w = dc.load_wrist(str(tmp_path / 'wrist' / 't_0001_r7.npz'))
+    assert len(w['t']) == 2 and w['depth'].shape == (2, 64, 64)        # 40스텝(0.67 s), 0.5 s마다
+    T_expect = T_tool @ dc.T_tool_wrist(dc.WRIST, float(w['azimuth']))
+    np.testing.assert_allclose(w['T_base_cam'][0], T_expect, atol=1e-6)   # 렌더 자세 = 툴 자세 × 장착 자세
+    np.testing.assert_allclose(w['depth'][0], 0.12, atol=1e-5)
+    # 진행 방향(추정 경로 접선)이 카메라 쪽: 툴 좌표계의 장착 방향과 접선이 같은 쪽
+    t_seam = model.seam_est(np.array([0.0]))[1][0][:, 0]
+    a_tool = np.array([np.cos(w['azimuth']), np.sin(w['azimuth']), 0.0])
+    assert (T_tool[:3, :3] @ a_tool) @ t_seam > 0.9
+
+    f = np.load(tmp_path / 'fixed' / 't_0001_r7.npz')
+    np.testing.assert_allclose(f['T_base_cam'], dc.T_base_fixed(dc.FIXED, model), atol=1e-6)
+    np.testing.assert_allclose(f['T_base_cam'], f['T_base_cam_cmd'], atol=1e-6)
+    assert json.loads(str(f['scenario']))['T_nominal'] == model.scn['T_nominal']
+    assert f['depth'].shape == (dc.FIXED['height'], dc.FIXED['width'])
+    np.testing.assert_allclose(f['T_place'], model.T_place)

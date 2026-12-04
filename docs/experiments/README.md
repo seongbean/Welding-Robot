@@ -5,6 +5,7 @@
 
 | 실험 ID | 내용 | 로컬 산출물 | GitHub 실행 |
 | --- | --- | --- | --- |
+| [20261204-depth-section](20261204-depth-section.md) | 손목·고정 depth 카메라(가정) 렌더 단면 대 계산 단면 (합성: 좌우·높이 0.08 mm 안, Isaac 실행 대기) | `outputs/experiments/20261204-depth-section/` | |
 | [20261204-seam-icp](20261204-seam-icp.md) | 이음매 경로 모듈: 합성 고정 카메라 ICP 잔차 대 학습 분포 (T·V홈 안, 코너·파이프 벗어남) | `outputs/experiments/20261204-seam-icp/` | |
 | [20261125-shared](20261125-shared.md) | 공유 제어 첫 실기 리더 조작 (동작 확인, 클러치 늘 ON, 보정 포화 → 축척 0.1배) | `outputs/experiments/20261125-shared/` | |
 | [20261125-isaac-policy](20261125-isaac-policy.md) | 공용 MLP가 Isaac opti3를 직접 모는 닫힌 루프 (명령 = 운동학, 뚫음 없음) | `outputs/experiments/20261125-isaac-policy/` | |
