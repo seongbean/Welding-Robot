@@ -77,6 +77,7 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
             if 't_sim' in z.files:
                 ep = {k: z[k] for k in ('t_sim', 'laser', 's')}
     tris = workpiece_triangles(cs.model, 0.0) if numpy_render else None
+    no_tacks = str(rec.get('renderer', '')) == 'numpy'      # 합성 파일은 가접이 그려지지 않았다
     stereo_cfg = {**D405_STEREO, 'f_px': float(K[0, 0])} if stereo else None
     frames = []
     for i in range(len(rec['t'])):
@@ -99,7 +100,7 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
              'render': (res['section'] / UNIT).tolist(), 'computed': (comp / UNIT).tolist(),
              'diff': ((r_nt - c_nt) / UNIT).tolist(),
              'tool_offset_mm': (cs.tool_offset(T_tool) / MM).tolist(), 'tack_mm': res.get('tack', 0.0) / MM,
-             'tack_true_mm': tack_true / MM, 'counts': res.get('counts', {})}
+             'tack_true_mm': 0.0 if no_tacks else tack_true / MM, 'counts': res.get('counts', {})}
         if res['ok']:
             pe = cs.plane_error(res, s_arc)
             f['plane_err_mm'] = {k: [v[0] / MM, v[1] / MM] for k, v in pe.items()}
@@ -236,7 +237,8 @@ def synthetic(scn_paths: list[str], out: str, period: float = 1.0, roi: int = 16
             depth = raycast_depth(workpiece_triangles(m, s_arc), K, T_cam, w, h, center=aim, radius=0.06)
             for k, v in (('depth', depth), ('T_base_cam', T_cam), ('t', t[i]), ('seq', i), ('s_arc', s_arc)):
                 frames.setdefault(k, []).append(v)
-        dc.save_wrist(os.path.join(out, 'wrist', f'{stem}_r0.npz'), frames, K, T_tcp_cam, az, scn, s, reset_id='0')
+        dc.save_wrist(os.path.join(out, 'wrist', f'{stem}_r0.npz'), frames, K, T_tcp_cam, az, scn, s, reset_id='0',
+                      renderer='numpy')   # numpy 광선 추적은 가접을 그리지 않음 → 가접 비교 생략
         rec.save(os.path.join(out, 'episodes', stem + '.npz'), scn, result='done', runner='kinematic')
         # 운동학 기록에는 t_sim이 없으므로 같은 시각으로 채운 사본을 쓴다 (비교에서 기록과 맞출 때 씀)
         ep = os.path.join(out, 'episodes', stem + '.npz')

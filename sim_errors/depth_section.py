@@ -29,6 +29,9 @@ from .part_errors import PartErrorModel, fit_plane, zero_errors
 MM = 1e-3
 
 
+MAX_TILT_DEG = 20.0     # 맞춘 면이 명목 면에서 이보다 더 돌아가면 실패
+
+
 def _plane_dist(P, plane) -> np.ndarray:
     c, n = plane
     return (P - c) @ n
@@ -107,9 +110,16 @@ class CloudSection:
         if len(P) < min_points:
             return {**fail, 'reason': 'few_points', 'n_patch': int(len(P))}
         names = [n for n, _, _ in planes0]
-        planes = [pl for _, pl, _ in planes0]
         sides = np.array([sd for _, _, sd in planes0])
-        y_root = 0.0
+        # 이음매가 추정 위치에서 몇 mm 비켜 있으면 명목 면이 반대쪽 면을 끌어가므로, 먼저 명목 단면을 통째로 옮겨 맞춘다
+        # 맞대기는 틈새가 명목과 달라 두 면이 따로 비켜 있으므로 오른쪽 판(web, top_r)을 좌우로 벌리는 값도 같이 찾는다
+        open_dir = [(0.0, 0.0), (1.0, 0.0), (0.0, 0.0), (1.0, 0.0)] if m.butt else None
+        t_yz = self._align(Q, [((pl[0] - p_e) @ R_e, pl[1] @ R_e) for _, pl, _ in planes0], sides, open_dir)
+        shift = R_e[:, 1] * t_yz[0] + R_e[:, 2] * t_yz[1]
+        opened = [0.0 if open_dir is None else open_dir[i][0] * t_yz[2] for i in range(len(planes0))]
+        planes = [(pl[0] + shift + R_e[:, 1] * o, pl[1]) for (_, pl, _), o in zip(planes0, opened)]
+        planes_nom = [pl for _, pl, _ in planes0]
+        y_root = float(t_yz[0] + t_yz[2] / 2)
         label = np.full(len(P), -1)
         for it, thr in enumerate((3 * MM, 1.5 * MM, 0.8 * MM, None, None)):
             D = np.abs(np.stack([_plane_dist(P, pl) for pl in planes], axis=1))
@@ -151,6 +161,11 @@ class CloudSection:
         if counts['base'] < 6 or counts['web'] < 6:
             return {**fail, 'reason': 'face_missing', 'counts': counts, 'n_patch': int(len(P))}
         planes = [fit_plane(P[label == i]) if (label == i).sum() >= 6 else planes[i] for i in range(len(planes))]
+        planes = [(c, n if n @ pn[1] > 0 else -n) for (c, n), pn in zip(planes, planes_nom)]
+        # 면이 명목에서 크게 돌아갔으면 엉뚱한 면을 잡은 것 → 값을 내지 않고 실패로 남긴다
+        tilt = [math.degrees(math.acos(float(np.clip(n @ pn[1], -1.0, 1.0)))) for (_, n), pn in zip(planes, planes_nom)]
+        if max(tilt[:2]) > MAX_TILT_DEG:
+            return {**fail, 'reason': 'bad_fit', 'counts': counts, 'tilt_deg': tilt, 'n_patch': int(len(P))}
         root, d, z = self._root(planes[0], planes[1], p_e, R_e)
         y_ax = np.cross(z, d)
         rms = {n: float(np.sqrt(np.mean(_plane_dist(P[label == i], planes[i]) ** 2))) if counts[n] else float('nan')
@@ -159,10 +174,21 @@ class CloudSection:
         web_pts, base_pts = P[label == 1], P[label == 0]
         pw = None if pix is None else pix[label == 1]
         if m.butt:
-            pb = None if pix is None else pix[label == 0]
-            yb = self._edge(((base_pts - root) @ z), ((base_pts - root) @ y_ax), pb)
-            yw = self._edge(((web_pts - root) @ z), ((web_pts - root) @ y_ax), pw)
-            gap_meas = max(0.0, yw - yb)
+            # 루트 끝 = 개선 면 ∩ (그 판 윗면을 CAD 홈 깊이만큼 내린 면). 판마다 강체라 맞고, 루트 쪽이 가려져도 된다.
+            # 윗면이 없으면 개선 면 맨 아래 점(픽셀 반 칸 보정)
+            depth_g = g['thickness'] - g['root_face']
+            ys = []
+            for i, top_i in ((0, 2), (1, 3)):
+                if counts[names[top_i]] >= 6:
+                    ct, nt = fit_plane(P[label == top_i])
+                    nt = nt if nt @ z > 0 else -nt
+                    e = self._plane_line_point(planes[i], (ct - nt * depth_g, nt), root)
+                    ys.append(float((e - root) @ y_ax))
+                else:
+                    pts_i = P[label == i]
+                    pp = None if pix is None else pix[label == i]
+                    ys.append(self._edge(((pts_i - root) @ z), ((pts_i - root) @ y_ax), pp))
+            gap_meas = max(0.0, ys[1] - ys[0])
         else:
             nb = planes[0][1] if planes[0][1] @ z > 0 else -planes[0][1]
             hgt = (web_pts - planes[0][0]) @ nb
@@ -196,6 +222,40 @@ class CloudSection:
                 'root': root, 'labels': label, 'points': P}
 
     @staticmethod
+    def _align(Q, planes_q, sides, open_dir=None, reach: float = 6 * MM, max_open: float = 6 * MM,
+               tol: float = 0.8 * MM, max_points: int = 1000):
+        """명목 단면을 이음매 좌표 (좌우, 위)로 옮기고, 맞대기면 오른쪽 판을 open_dir(좌우)로 벌려 가며
+        면에서 tol 안에 드는 점이 가장 많은 [dy, dz, 벌림] [m]. 1 mm 격자 → 0.25 mm 격자 두 번.
+        planes_q: 이음매 좌표로 나타낸 (점, 법선). 면마다 정해진 쪽(뿌리선 왼쪽/오른쪽)의 점만 센다."""
+        if len(Q) > max_points:
+            Q = Q[np.linspace(0, len(Q) - 1, max_points).astype(int)]
+        D0 = np.stack([(Q - c) @ n for c, n in planes_q], axis=1)          # (n, k)
+        N = np.array([[n[1], n[2]] for _, n in planes_q])                   # (k, 2)
+        U = np.zeros((len(planes_q), 2)) if open_dir is None else np.asarray(open_dir, dtype=float)
+
+        def search(ys, zs, gs):
+            best, arg = -np.inf, (0.0, 0.0, 0.0)
+            for dy in ys:
+                side_ok = np.where(sides[None, :] < 0, Q[:, 1:2] <= dy + 1 * MM, Q[:, 1:2] >= dy - 1 * MM)
+                for gp in gs:
+                    off = (N[:, 0] * dy + gp * (N * U).sum(axis=1))[None, :, None] + N[:, 1][None, :, None] * zs[None, None, :]
+                    D = np.abs(D0[:, :, None] - off)                         # (n, k, z)
+                    D = np.where(side_ok[:, :, None], D, np.inf)
+                    score = (D.min(axis=1) <= tol).sum(axis=0) - 1e-3 * np.hypot(dy, zs) / MM - 1e-4 * gp / MM
+                    k = int(np.argmax(score))
+                    if score[k] > best:
+                        best, arg = float(score[k]), (float(dy), float(zs[k]), float(gp))
+            return np.array(arg)
+
+        gs = np.arange(0.0, max_open + 1e-9, 1 * MM) if open_dir is not None else np.zeros(1)
+        t = search(np.arange(-reach, reach + 1e-9, 1 * MM), np.arange(-reach, reach + 1e-9, 1 * MM), gs)
+        for step in (0.25 * MM,):
+            fine = np.arange(-1 * MM, 1 * MM + 1e-9, step)
+            gs = np.clip(t[2] + fine, 0.0, None) if open_dir is not None else np.zeros(1)
+            t = search(t[0] + fine, t[1] + fine, np.unique(gs))
+        return t
+
+    @staticmethod
     def _root(pb, pw, p_e, R_e):
         """두 평면 교선 위에서 추정 경로 점에 가장 가까운 점, 교선 방향(진행 쪽), 이등분 z."""
         (cb, nb), (cw, nw) = pb, pw
@@ -213,6 +273,14 @@ class CloudSection:
         bis = nb + nw
         z = bis - (bis @ d) * d
         return root, d, z / np.linalg.norm(z)
+
+    @staticmethod
+    def _plane_line_point(pa, pb, near) -> np.ndarray:
+        """두 평면 교선 위에서 near에 가장 가까운 점."""
+        (ca, na), (cb, nb) = pa, pb
+        d = np.cross(na, nb)
+        d /= np.linalg.norm(d)
+        return np.linalg.solve(np.stack([na, nb, d]), np.array([na @ ca, nb @ cb, d @ near]))
 
     @staticmethod
     def _edge(c, q, pix=None, band: float = 0.3 * MM) -> float:

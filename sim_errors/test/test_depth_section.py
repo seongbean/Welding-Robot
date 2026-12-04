@@ -63,6 +63,43 @@ def test_cloud_section_matches_computed(fam):
     assert max(v[1] for v in pe.values()) < 0.1 * MM
 
 
+@pytest.mark.parametrize('fam', ('butt_v', 'pipe_girth'))
+def test_cloud_section_off_estimate(fam):
+    """홈이 추정 위치에서 좌우 3 mm·위 1.5 mm 비켜 있고 틈새가 넓어도(4 mm) 반대쪽 개선 면을 끌어가지 않는다.
+    점군을 추정 이음매 좌표로 옮기면 좌우·높이만 그만큼 바뀌어야 한다."""
+    scn = _scenario(fam, 3)
+    scn['shape'].update(gap0=4 * MM, gap1=4 * MM)
+    m, sp, K, T_cam, T_tool, depth = _wrist_frame(scn, 0.5)
+    pts, pix = dc.depth_to_points(depth, K, T_cam, sp['min_z'], sp['max_z'])
+    cs = CloudSection(scn)
+    s_look = cs.s_look_from_tool(T_tool)
+    ref = cs.measure(pts, s_look, pix)
+    assert ref['ok'], ref.get('reason')
+    R = cs.model.seam_est(np.array([s_look]))[1][0]
+    shift = R[:, 1] * 3 * MM + R[:, 2] * 1.5 * MM
+    res = cs.measure(pts + shift, s_look, pix)
+    assert res['ok'], res.get('reason')
+    d = res['section'] - ref['section']
+    assert d[0] == pytest.approx(3 * MM, abs=0.05 * MM)
+    assert d[1] == pytest.approx(1.5 * MM, abs=0.05 * MM)
+    assert abs(d[2]) < 0.05 * MM and abs(d[3]) < 0.05 * DEG and abs(d[4]) < 0.1 * DEG
+    assert ref['section'][2] == pytest.approx(m.section_fit(s_look, 0.5)[2], abs=0.3 * MM)
+    assert ref['section'][2] > 3 * MM
+
+
+def test_measure_rejects_wrong_face():
+    """바닥·웹 면을 못 찾으면(점군이 평판 하나) 값을 내지 않는다."""
+    scn = _scenario('fillet_t')
+    cs = CloudSection(scn)
+    p, R = cs.model.seam_est(np.array([0.5]))
+    y, x = np.meshgrid(np.linspace(-0.02, 0.02, 60), np.linspace(-0.004, 0.004, 9))
+    tilt = np.deg2rad(45)
+    flat = p[0] + np.outer(x.ravel(), R[0][:, 0]) + np.outer(y.ravel() * np.cos(tilt), R[0][:, 1]) \
+        + np.outer(y.ravel() * np.sin(tilt) + 0.004, R[0][:, 2])
+    res = cs.measure(flat, 0.5)
+    assert not res['ok']
+
+
 def test_cloud_section_with_noise():
     """D405급 깊이 노이즈(0.13 mm)와 구멍 5%에서도 좌우·높이 0.1 mm, 작업각 0.1° 안."""
     scn = _scenario('fillet_t', 2)
