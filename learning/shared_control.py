@@ -15,9 +15,13 @@ docs/architecture.md "사람 개입"의 구현이다. 로봇 목표 보정 = 기
   리더 베이스 축을 이음매 좌표(x 진행, y 좌우, z 높이)에 R_ls로 바로 대응시킨다. 파이프처럼 이음매 방향이
   돌아도 리더를 위로 들면 모재에서 멀어진다.
 - SharedDriver: learning.policy_driver.PolicyDriver에 사람 보정과 (선택) 잔차 모델을 더한 구동기.
-  기록에 잔차 학습 정답과 개입 표시를 남긴다 (아래 RECORD_FIELDS).
-- residual_frames: 공유 제어 기록 → 잔차 모델 학습 프레임 (정책 주기 10 Hz, 정답 = 잔차 출력 + 사람 보정,
-  보정 직전 구간 제외 표시).
+  잔차 + 사람 보정 합계를 다시 축별 한도로 자르고 변화율을 제한한다 (docs/residual-imitation.md "안전 제한" 4·5).
+  잔차 사건(에피소드 시작, 오프셋 초기화 버튼, 진행도 건너뜀)에 잔차 모델의 reset()을 부르고, 초기화 버튼 뒤
+  residual_off_s초 동안 잔차를 끈다 (1초 램프). 기록에 잔차 학습 정답과 개입 표시를 남긴다 (아래 RECORD_FIELDS).
+  human_input에 wants_context = True가 있으면 매 주기 문맥(진행도, 토치 포즈, 정답 경로 대비 토치 어긋남)을 넘긴다
+  (가상 작업자 learning/virtual_operator.py).
+- residual_frames: 공유 제어 기록 → 잔차 모델 학습 프레임 (정책 주기 10 Hz, 정답 = 기본 정책 위에 실제로 적용된
+  보정, 보정 직전 구간 제외 표시). chunk_labels: 프레임 정답 → 앞으로 H스텝 묶음 정답과 빈 칸 표시.
 """
 from __future__ import annotations
 
@@ -27,17 +31,26 @@ import numpy as np
 
 from sim_errors.part_errors import DEG, MM, R_to_rotvec, rpy_to_R
 
+from .evaluate import truth
 from .features import make_obs, torch_offset
 from .policy_driver import PolicyDriver
 
 HUMAN_AXES = ('lateral', 'height', 'work', 'travel')
+RESIDUAL_EVENTS = {'start': 1, 'reset': 2, 's_jump': 3}   # 기록 residual_event 값 (0 = 사건 없음)
 
 # 공유 제어 기록에 더하는 필드 (주기마다 한 행)
 RECORD_FIELDS = {
-    'policy_c': '로봇이 실제로 쓴 보정 합계 = base_c + residual_c + human_c [mm, mm, deg, deg] (평가의 명령 오차 기준)',
+    'policy_c': '로봇이 실제로 쓴 보정 합계 = base_c + shared_c [mm, mm, deg, deg] (평가의 명령 오차 기준)',
     'base_c': '고정한 기본 정책 보정 출력',
-    'residual_c': '잔차 모델 출력 (없으면 0)',
-    'human_c': '적용 중인 사람 보정 = 유지 오프셋 + 클러치 중 변화량 (초기화 뒤 0). 잔차 모델 정답 = residual_c + human_c',
+    'residual_c': '쓴 잔차 = residual_raw × residual_scale (없으면 0)',
+    'residual_raw': '잔차 모델 원시 출력 (10 Hz마다 새 값, 없으면 0)',
+    'residual_gate': '잔차 모델이 낸 게이트 확률 (내지 않으면 nan)',
+    'residual_spread': '잔차 모델이 낸 축별 샘플 퍼짐 (내지 않으면 nan)',
+    'residual_scale': '잔차 배율 0~1 (오프셋 초기화 뒤 residual_off_s초 동안 0, 1초 램프)',
+    'residual_event': '이 주기의 잔차 사건 1 = 에피소드 시작, 2 = 오프셋 초기화, 3 = 진행도 건너뜀 (0 = 없음)',
+    'human_c': '적용 중인 사람 보정 = 유지 오프셋 + 클러치 중 변화량 (초기화 뒤 0)',
+    'shared_c': '기본 정책 위에 실제로 더한 보정 = residual_c + human_c를 한도로 자르고 변화율을 제한한 값. 잔차 모델 정답',
+    'shared_clip': '합계 한도에 잘린 양 = residual_c + human_c − 한도 안 값',
     'human_held': '유지 오프셋',
     'human_live': '이번 클러치 중 변화량 (축척·비율 적용 뒤, 한도 전)',
     'leader_delta': '클러치 기준 대비 리더 변화 원시값 [x, y, z mm, rx, ry, rz deg] (이음매 좌표, 축척 전)',
@@ -133,20 +146,63 @@ class SharedDriver(PolicyDriver):
     """기본 정책 + 잔차 + 사람 보정으로 토치를 모는 구동기 (PolicyDriver와 같은 step 인터페이스).
 
     human_input(): 매 주기 불러 (T_leader 4x4 또는 None, clutch, reset_pressed, aux 또는 None)를 받는다.
-    residual(obs, base_c) → 보정 4개 (없으면 0). 잔차 모델은 기본 정책과 같은 10 Hz로 부른다.
+      human_input.wants_context가 참이면 human_input(ctx)로 부른다. ctx: t, dt, s, length [m], T_torch(지금 토치 포즈),
+      c(지금 토치에 걸린 보정 합계), base_c, human_c, human_held, shared_c, truth(정답 보정, 특권 정보),
+      err = c − truth (토치 중심이 실제 이음매에서 어긋난 양) [mm, mm, deg, deg].
+      human_input.record()가 있으면 그 dict를 매 주기 기록에 더한다.
+    residual(obs, base_c) → 보정 4개, 또는 dict {'c': 4개, 'gate': 확률, 'spread': 4개} (없으면 0). 기본 정책과 같은
+      10 Hz로 부른다. reset()이 있으면 잔차 사건마다 부른다 (묶음 버퍼 비우기).
+    residual_off_s: 오프셋 초기화 버튼 뒤 잔차를 끄는 시간 [s]. 끄고 켤 때 human.reset_time초 램프.
+    jump_mm: 진행도가 바깥에서 이보다 크게 바뀌면(넘겨받았다 돌려줌) 진행도 건너뜀 사건.
     stop_requested(): True면 에피소드를 멈춘다 (기록은 끝나지 않은 실행으로 남김)."""
 
     def __init__(self, policy, model, expert, human: HumanCorrection, human_input, residual=None,
-                 stop_requested=None, **kw):
+                 stop_requested=None, residual_off_s: float = 3.0, jump_mm: float = 2.0, **kw):
         super().__init__(policy, model, expert, **kw)
         self.human, self.human_input = human, human_input
+        self.with_ctx = bool(getattr(human_input, 'wants_context', False))
         self.residual = residual
         self.stop_requested = stop_requested or (lambda: False)
+        self.residual_off_s, self.jump_mm = float(residual_off_s), float(jump_mm)
         self.base_c = self.c.copy()
+        self.res_raw = np.zeros(4)
         self.res_c = np.zeros(4)
+        self.res_gate = float('nan')
+        self.res_spread = np.full(4, np.nan)
+        self.res_scale = 1.0
+        self.res_off_until = -math.inf
+        self.shared = np.zeros(4)
+        self.event = 0
+        self.s_expect: float | None = None
         self.stopped = False
+        self.residual_event('start')
+
+    def residual_event(self, kind: str) -> None:
+        """잔차 사건: 잔차 모델의 묶음 버퍼를 비우고(reset) 기록에 남긴다. 'reset'이면 잔차를 residual_off_s초 끈다."""
+        self.event = RESIDUAL_EVENTS[kind]
+        if self.residual is not None and hasattr(self.residual, 'reset'):
+            self.residual.reset()
+        if kind == 'reset':
+            self.res_off_until = self.t + self.residual_off_s
+
+    def _residual(self, obs: np.ndarray) -> None:
+        out = self.residual(obs, self.base_c)
+        if isinstance(out, dict):
+            self.res_raw = np.asarray(out['c'], dtype=float)[:4]
+            self.res_gate = float(out.get('gate', float('nan')))
+            self.res_spread = np.asarray(out.get('spread', np.full(4, np.nan)), dtype=float)[:4]
+        else:
+            self.res_raw = np.asarray(out, dtype=float)[:4]
+
+    def _context(self, dt: float, s: float, T_meas: np.ndarray) -> dict:
+        tr = truth(self.m, s)[0]
+        return {'t': self.t, 'dt': dt, 's': s, 'length': self.m.L, 'T_torch': T_meas, 'c': self.c.copy(),
+                'base_c': self.base_c.copy(), 'human_c': self.human.applied.copy(), 'human_held': self.human.held.copy(),
+                'shared_c': self.shared.copy(), 'truth': tr, 'err': self.c - tr}
 
     def step(self, dt: float, T_meas: np.ndarray) -> dict:
+        if self.s_expect is not None and abs(self.s - self.s_expect) * self.m.L > self.jump_mm * MM:
+            self.residual_event('s_jump')
         s = self.s
         laser = self.m.laser(s, s, self.rng)
         self.buf.add(s + self.look, laser)
@@ -163,14 +219,26 @@ class SharedDriver(PolicyDriver):
             self.amp = float(np.clip(a[5], 0.0, 2 * self.cfg['weave_amp_max_mm']))
             self.hz = float(np.clip(a[6], 0.0, 3.0))
             if self.residual is not None:
-                self.res_c = np.asarray(self.residual(obs, self.base_c), dtype=float)[:4]
+                self._residual(obs)
             self.next_t += self.period
-        T_leader, clutch, reset, aux = self.human_input()
+        hin = self.human_input(self._context(dt, s, T_meas)) if self.with_ctx else self.human_input()
+        T_leader, clutch, reset, aux = hin
+        if reset:
+            self.residual_event('reset')
         h = self.human.step(dt, T_leader, clutch, reset)
-        self.c = self.base_c + self.res_c + h
+        hc = self.human
+        # 잔차 배율: 초기화 뒤 꺼짐 구간이면 0으로, 아니면 1로 (사람 초기화와 같은 램프)
+        want_scale = 0.0 if self.t < self.res_off_until else 1.0
+        ramp = dt / max(hc.reset_time, 1e-6)
+        self.res_scale = float(np.clip(want_scale, self.res_scale - ramp, self.res_scale + ramp))
+        self.res_c = self.res_raw * self.res_scale
+        total = self.res_c + h
+        want = np.clip(total, -hc.limit, hc.limit)
+        lim = hc.max_rate * dt
+        self.shared = self.shared + np.clip(want - self.shared, -lim, lim)
+        self.c = self.base_c + self.shared
         T = self.target(s, self.c, weave)
         lab = self.m.label(s, s)
-        hc = self.human
         r = {'t': self.t, 'phase': 'weld', 'arc_on': True, 'done': False, 's': s, 's_arc': s,
              'T_target': T, 'T_expert': T, 'perturb': np.zeros(4),
              'e': lab['e'], 'rotvec': lab['rotvec'], 'gap': lab['gap'], 'tack': lab['tack'],
@@ -178,11 +246,18 @@ class SharedDriver(PolicyDriver):
              'weave_amp': self.amp * MM, 'weave_hz': self.hz, 'speed': self.speed * MM, 'laser': laser,
              'extra': {'policy_c': self.c.copy(), 'policy_weave': weave, 'policy_action': self.action.copy(),
                        'base_c': self.base_c.copy(), 'residual_c': self.res_c.copy(), 'human_c': h,
+                       'residual_raw': self.res_raw.copy(), 'residual_gate': self.res_gate,
+                       'residual_spread': self.res_spread.copy(), 'residual_scale': self.res_scale,
+                       'residual_event': self.event, 'shared_c': self.shared.copy(), 'shared_clip': total - want,
                        'human_held': hc.held.copy(), 'human_live': hc.live.copy(), 'leader_delta': hc.raw.copy(),
                        'clutch': bool(clutch), 'reset_active': hc.resetting, 'reset_event': bool(reset),
                        'leader_ok': T_leader is not None, 'leader_aux': float('nan') if aux is None else float(aux),
                        'policy_tick': bool(tick), 'obs': obs}}
+        if hasattr(self.human_input, 'record'):
+            r['extra'].update(self.human_input.record())
+        self.event = 0
         self.s = min(1.0, s + self.speed * MM * dt / self.m.L)
+        self.s_expect = self.s
         self.phase += 2 * math.pi * self.hz * dt
         self.t += dt
         r['done'] = self.s >= 1.0
@@ -213,15 +288,19 @@ def residual_frames(rows: dict, pre_drop_s: float = 2.0) -> dict:
     반환: obs (n,61), base_c (n,4), label (n,4) = 그 주기에 기본 정책 위에 실제로 적용된 보정
     = 잔차 출력 + 적용 사람 보정 (유지 오프셋 포함, 초기화 뒤 사람 몫은 0). 잔차 없이 모은 기록은 사람 보정과 같고,
     잔차를 켜고 모은 기록은 사람이 잔차 위에 더한 값까지 합친다 (docs/residual-imitation.md "정답").
+    기록에 shared_c(합계 한도·변화율 제한 뒤 값)가 있으면 그것이 정답이다 (없는 옛 기록은 residual_c + human_c).
     residual_c (n,4) 그 주기의 잔차 출력 (기록에 없으면 0), clutch (n,), human (n,) 정답이 0이 아님,
     keep (n,) = 클러치를 누르기 직전 pre_drop_s 초가 아님 (사람이 어긋남을 보고도 아직 손대지 않은 구간이라
-    정답이 틀릴 수 있음), t (n,)."""
+    정답이 틀릴 수 있음), residual_off (n,) = 오프셋 초기화 뒤 잔차를 끈 구간 (정답은 사람이 알린 "보정 필요 없음"),
+    t (n,)."""
     tick = np.asarray(rows['policy_tick']).astype(bool)
     t = np.asarray(rows['t'], dtype=float)
     clutch = np.asarray(rows['clutch']).astype(bool)
     h = np.asarray(rows['human_c'], dtype=float)
     res = np.asarray(rows['residual_c'], dtype=float) if 'residual_c' in rows else np.zeros_like(h)
-    lab = res + h
+    lab = np.asarray(rows['shared_c'], dtype=float) if 'shared_c' in rows else res + h
+    off = (np.asarray(rows['residual_scale'], dtype=float) < 1.0 if 'residual_scale' in rows
+           else np.zeros(len(t), bool))
     starts = t[np.flatnonzero(clutch[1:] & ~clutch[:-1]) + 1]
     if len(clutch) and clutch[0]:
         starts = np.r_[t[0], starts]
@@ -233,4 +312,19 @@ def residual_frames(rows: dict, pre_drop_s: float = 2.0) -> dict:
     drop &= np.abs(h[idx]).max(axis=1) < 1e-9 if len(idx) else drop    # 이미 보정 중(유지 오프셋)이면 남김
     return {'obs': np.asarray(rows['obs'], dtype=np.float32)[idx], 'base_c': np.asarray(rows['base_c'])[idx],
             'label': lab[idx], 'residual_c': res[idx], 'clutch': clutch[idx],
-            'human': np.abs(lab[idx]).max(axis=1) > 1e-6, 'keep': ~drop, 't': ti}
+            'human': np.abs(lab[idx]).max(axis=1) > 1e-6, 'keep': ~drop, 'residual_off': off[idx], 't': ti}
+
+
+def chunk_labels(label: np.ndarray, H: int, keep: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """한 에피소드의 프레임 정답 (n,4) → 묶음 정답 (n,H,4)과 손실에 넣을 칸 표시 (n,H).
+
+    프레임 t의 묶음 = t부터 H스텝의 정답. 에피소드 끝을 넘는 칸은 마지막 값으로 채우고 표시를 끈다.
+    keep(residual_frames의 클러치 직전 제외)을 주면 빠진 프레임을 가리키는 칸도 끈다 (docs/residual-imitation.md "묶음 정답")."""
+    label = np.asarray(label, dtype=float)
+    n = len(label)
+    idx = np.arange(n)[:, None] + np.arange(H)[None, :]
+    mask = idx < n
+    idx = np.minimum(idx, max(n - 1, 0))
+    if keep is not None and n:
+        mask &= np.asarray(keep, bool)[idx]
+    return (label[idx] if n else np.zeros((0, H, label.shape[-1] if label.ndim == 2 else 4))), mask

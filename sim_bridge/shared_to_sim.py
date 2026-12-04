@@ -3,7 +3,7 @@
 
 policy_to_sim.py(정책 실행기)와 같은 시나리오·배치·lockstep을 쓰고, 토치 목표만 learning/shared_control.py의
 SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 + 사람 보정 (이음매 좌표계).
-기본 정책은 개입 데이터로 다시 학습하지 않는다. 잔차 모델의 정답은 기록의 residual_c + human_c(유지 오프셋 포함)다.
+기본 정책은 개입 데이터로 다시 학습하지 않는다. 잔차 모델의 정답은 기록의 shared_c(잔차 + 사람 보정, 유지 오프셋 포함, 합계 한도 안)다.
 
 사용법 (저장소 루트에서, conda activate weld. torch·pinocchio·scservo_sdk 필요)
   터미널 1: C:\\isaacsim\\python.bat sim_bridge\\isaac_opti3_receiver.py --lockstep

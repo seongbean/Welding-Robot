@@ -8,7 +8,8 @@ import yaml
 
 from learning.base_policy import identify
 from learning.evaluate import RulePolicy
-from learning.shared_control import HumanCorrection, SharedDriver, intervention_stats, leader_delta, residual_frames
+from learning.shared_control import (HumanCorrection, SharedDriver, chunk_labels, intervention_stats, leader_delta,
+                                     residual_frames)
 from sim_errors.expert import ScriptedExpert
 from sim_errors.make_scenarios import DEFAULT_CFG, make_batch
 from sim_errors.part_errors import DEG, MM, PartErrorModel, rotvec_to_R
@@ -143,7 +144,7 @@ def test_residual_frames_label_adds_residual_output():
 
     drv = SharedDriver(RulePolicy('rule'), model, expert, HumanCorrection(pos_scale=0.25), human_input,
                        residual=lambda obs, base_c: np.array([0.5, 0.0, 0.0, 0.0]), sensor_seed=1)
-    rows = {k: [] for k in ('t', 'policy_tick', 'clutch', 'human_c', 'residual_c', 'base_c', 'obs')}
+    rows = {k: [] for k in ('t', 'policy_tick', 'clutch', 'human_c', 'residual_c', 'base_c', 'obs', 'shared_c')}
     for _ in range(300):
         r = drv.step(DT, np.eye(4))
         clock['t'] += DT
@@ -154,7 +155,8 @@ def test_residual_frames_label_adds_residual_output():
     fr = residual_frames(rows)
     tick = np.array(rows['policy_tick'])
     hc, rc = np.array(rows['human_c'])[tick], np.array(rows['residual_c'])[tick]
-    assert np.allclose(fr['label'], rc + hc) and np.allclose(fr['residual_c'], rc)
+    settled = fr['t'] > 0.05                                             # 잔차가 켜지는 첫 0.025초는 변화율 제한 중
+    assert np.allclose(fr['label'][settled], (rc + hc)[settled]) and np.allclose(fr['residual_c'], rc)
     late = fr['t'] > 2.0
     assert fr['label'][late, 0] == pytest.approx(0.5) and fr['label'][late, 1] == pytest.approx(3.0, abs=1e-6)
     early = (fr['t'] > 0.15) & (fr['t'] < 1.0)                           # 잔차만 켜진 구간도 정답은 잔차 출력
@@ -174,3 +176,97 @@ def test_identify_policy_hash(tmp_path):
     assert identify('rule') == (None, '')
     with open('learning/base_policies.json', encoding='utf-8') as f:
         assert len(json.load(f)['base-v1']['sha256']) == 64
+
+
+class StubResidual:
+    """고정 출력 잔차 모델: reset() 호출을 센다."""
+
+    def __init__(self, c, gate=None):
+        self.c, self.gate, self.resets = np.asarray(c, float), gate, 0
+
+    def reset(self):
+        self.resets += 1
+
+    def __call__(self, obs, base_c):
+        if self.gate is None:
+            return self.c
+        return {'c': self.c, 'gate': self.gate, 'spread': np.full(4, 0.1)}
+
+
+def drive_shared(human_input, residual, n=700, **kw):
+    scn = make_scn()
+    model = PartErrorModel(scn)
+    expert = ScriptedExpert(model, np.eye(4), np.random.default_rng(0))
+    drv = SharedDriver(RulePolicy('rule'), model, expert, HumanCorrection(pos_scale=0.25), human_input,
+                       residual=residual, sensor_seed=1, **kw)
+    out = []
+    for _ in range(n):
+        r = drv.step(DT, np.eye(4))
+        out.append({'t': r['t'], **r['extra']})
+        if drv.done:
+            break
+    return drv, {k: np.array([o[k] for o in out]) for k in out[0]}
+
+
+def test_reset_button_turns_residual_off_for_3s_and_resets_model():
+    clock = {'k': 0}
+
+    def human_input():
+        clock['k'] += 1
+        return None, False, clock['k'] == 101, None                     # t = 1.0 s에 초기화 버튼
+
+    res = StubResidual([1.0, 0.0, 2.0, 0.0], gate=0.9)
+    drv, R = drive_shared(human_input, res)
+    t = R['t']
+    assert res.resets == 2                                               # 에피소드 시작 + 초기화
+    assert list(R['residual_event'][R['residual_event'] > 0]) == [1, 2]
+    assert R['residual_scale'][t < 0.99].min() == 1.0
+    assert R['residual_scale'][(t > 2.01) & (t < 3.99)].max() == 0.0     # 1초 램프 뒤 4초까지 꺼짐
+    assert R['residual_scale'][t > 5.01].min() == 1.0                    # 다시 1초 램프로 켜짐
+    mid = (t > 1.3) & (t < 1.7)
+    assert np.all(np.diff(R['shared_c'][mid, 0]) < 0)                     # 튀지 않고 줄어듦
+    assert np.allclose(R['residual_c'], R['residual_raw'] * R['residual_scale'][:, None])
+    assert np.allclose(R['policy_c'], R['base_c'] + R['shared_c'])
+    assert R['residual_gate'][t > 0.2][0] == pytest.approx(0.9)
+    fr = residual_frames({**R, 'clutch': np.zeros(len(t), bool), 'reset_event': R['reset_event']})
+    assert fr['residual_off'][(fr['t'] > 1.5) & (fr['t'] < 4.0)].all() and not fr['residual_off'][fr['t'] < 0.95].any()
+    assert np.abs(fr['label'][(fr['t'] > 2.1) & (fr['t'] < 3.9)]).max() == 0   # 꺼진 구간 정답 0
+
+
+def test_residual_plus_human_sum_is_clipped_to_human_limit():
+    clock = {'t': 0.0}
+
+    def human_input():
+        clock['t'] += DT
+        return pose(dy=16 * min(clock['t'], 1.0)), True, False, None     # 리더 16 mm → 사람 4 mm
+
+    drv, R = drive_shared(human_input, StubResidual([3.0, 0.0, 0.0, 0.0]), n=300)
+    end = R['t'] > 1.5
+    assert R['human_c'][end, 0] == pytest.approx(3.96)                   # 첫 주기 자세가 기준 (16 − 0.16 mm)
+    assert R['shared_c'][end, 0] == pytest.approx(5.0)                   # 잔차 3 + 사람 3.96 → 한도 5
+    assert R['shared_clip'][end, 0] == pytest.approx(1.96)
+    assert np.abs(np.diff(R['shared_c'][:, 0])).max() <= 20 * DT + 1e-9  # 합계 변화율 20 mm/s
+
+
+def test_s_jump_resets_residual():
+    res = StubResidual([0.0, 0.0, 0.0, 0.0])
+    scn = make_scn()
+    model = PartErrorModel(scn)
+    drv = SharedDriver(RulePolicy('rule'), model, ScriptedExpert(model, np.eye(4), np.random.default_rng(0)),
+                       HumanCorrection(), lambda: (None, False, False, None), residual=res, sensor_seed=1)
+    ev = []
+    for k in range(50):
+        if k == 20:
+            drv.s += 5 * MM / model.L                                    # 넘겨받았다 돌려줌: 진행도 5 mm 건너뜀
+        ev.append(drv.step(DT, np.eye(4))['extra']['residual_event'])
+    assert ev[0] == 1 and ev[20] == 3 and sum(e > 0 for e in ev) == 2 and res.resets == 2
+
+
+def test_chunk_labels_pad_and_mask():
+    lab = np.arange(5, dtype=float)[:, None] * np.ones(4)
+    keep = np.array([True, True, False, True, True])
+    ch, m = chunk_labels(lab, 3, keep)
+    assert ch.shape == (5, 3, 4) and m.shape == (5, 3)
+    assert np.allclose(ch[0, :, 0], [0, 1, 2]) and list(m[0]) == [True, True, False]   # 빠진 프레임 칸
+    assert np.allclose(ch[4, :, 0], [4, 4, 4]) and list(m[4]) == [True, False, False]  # 끝을 넘는 칸
+    assert chunk_labels(np.zeros((0, 4)), 3)[0].shape == (0, 3, 4)

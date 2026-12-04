@@ -282,6 +282,30 @@ def sensors_from_cfg(c: dict) -> dict:
             'prescan': c.get('prescan_mm', 0.0) * MM, 'prescan_step': c.get('prescan_step_mm', 0.5) * MM}
 
 
+def cam_bias(scn: dict) -> np.ndarray:
+    """시나리오의 손목 카메라 외부 보정 오차 [좌우 m, 높이 m, 작업각 rad, 진행각 rad] (없으면 0).
+
+    카메라와 토치 사이 고정 변환(외부 보정)이 조금 틀려, 단면 센서가 재는 이음매 위치·각도가 늘 같은 양만큼
+    치우친 경우다. 셀·카메라에 붙은 오차라 모든 에피소드에 같게 넣는다. 토치가 이음매를 따라 거의 같은 자세로
+    가므로 이음매 좌표계의 고정 치우침으로 근사한다 (잔차 첫 실험의 "기본 정책이 틀리는 오차",
+    docs/residual-imitation.md). 틈새 폭은 바뀌지 않는다."""
+    b = scn.get('sensors', {}).get('cam_bias')
+    return np.zeros(4) if b is None else np.asarray(b, dtype=float)
+
+
+def set_cam_bias(scn: dict, bias_mm_deg) -> dict:
+    """시나리오에 손목 카메라 외부 보정 오차를 넣는다 (제자리 수정 후 반환).
+    bias_mm_deg: [좌우 mm, 높이 mm, 작업각 deg, 진행각 deg]. 모두 0이면 항목을 지운다."""
+    b = [float(x) for x in bias_mm_deg]
+    if len(b) != 4:
+        raise ValueError(f'카메라 보정 오차는 좌우,높이,작업각,진행각 4개: {bias_mm_deg}')
+    if any(b):
+        scn['sensors']['cam_bias'] = [b[0] * MM, b[1] * MM, b[2] * DEG, b[3] * DEG]
+    else:
+        scn['sensors'].pop('cam_bias', None)
+    return scn
+
+
 def next_pass(scn: dict, cfg: dict, rng: np.random.Generator) -> dict:
     """용접 후: 이 패스의 잔류 변형을 다음 패스(같은 이음매 다층 용접)의 용접 전 형상으로 넘긴다.
 
@@ -598,7 +622,8 @@ class PartErrorModel:
         e = R_e.T @ (root - p_e)
         rv = R_to_rotvec(R_e.T @ R_m)
         tack = float(self.tack_height([s_look])[0])
-        return np.array([e[1], e[2] + tack, max(0.0, g), rv[0], rv[1]])
+        b = cam_bias(self.scn)       # 손목 카메라 외부 보정 오차: 매 측정에 같은 치우침 (노이즈 유무와 상관없음)
+        return np.array([e[1] + b[0], e[2] + tack + b[1], max(0.0, g), rv[0] + b[2], rv[1] + b[3]])
 
     def _butt_top_step(self, s_pts, s_arc, z, across, step, sig, drop, rng):
         """맞대기 단차 측정: 홈 양옆 판 윗면(홈 위 모서리에서 바깥으로 across)의 점 평균 높이 차 (오른쪽 - 왼쪽, z 방향).
