@@ -7,6 +7,9 @@ Isaac Sim에서 모재 오차를 용접 전·중·후로 나눠 분포로 주입
 | `config/part_errors.yaml` | 오차 분포, 센서, 규칙 전문가 설정. 기본 섹션 = T 필릿(공통값), `families.<군>` = 시편군별로 바꿀 값. 범위는 가정치이며 실측하면 이 파일만 고친다 |
 | `part_errors.py` | 시나리오 샘플링, 실제·추정 경로, 정답, 모재 메시 변형, 이음매 단면 센서(코드 이름 `laser`, 실기에서는 손목 depth 카메라 단면, 판 면 평면 맞춤), 다음 패스 (numpy만 사용) |
 | `resense.py` | 기록의 단면 열만 지금 센서 모델로 다시 계산 (Isaac 재실행 없이) |
+| `depth_camera.py` | 손목·고정 depth 카메라 가정값(D405급·D435급), 장착 자세, depth ↔ 점군, 기록 파일 형식 (numpy만, Isaac 파이썬에서도 import) |
+| `depth_section.py` | 렌더 depth 점군 → 단면(계산 단면과 같은 평면 맞춤), numpy 광선 추적(시험·기준용) |
+| `compare_depth.py` | 렌더 depth 단면 vs 계산 단면 비교 (`python -m sim_errors.compare_depth`), Isaac 없는 합성 기록 |
 | `expert.py` | 규칙 전문가: 접근 → 하강 → 용접(위빙) → 후퇴 토치 목표와 정답. 용접 구간만 모드, 직선 모드, 시작 어긋남, 실행 섭동 |
 | `make_scenarios.py` | 시나리오 JSON N개 생성과 정답 크기 분포 요약, 오차별 단독 검증 시나리오(`--single`), 학습용 묶음(`--batch`) |
 | `episode.py` | 기록(.npz) 저장 공통 부분, Isaac 없이 도는 운동학 에피소드(완벽 추종 가정) |
@@ -167,6 +170,30 @@ python -m sim_errors.resense outputs\experiments\20261118-t-small\episodes --out
 python sim_bridge\run_batch.py outputs\experiments\20261118-t-small\batch --out outputs\experiments\20261118-t-small\episodes_prof --report-only
 ```
 
+## 렌더 depth 단면 비교 (계산 단면 검증)
+
+학습 데이터의 단면(`section_fit`)은 실제 면 위 점을 직접 뽑는다. 실제 카메라 영상에서도 같은 값이 나오는지 보려고 Isaac 장면에
+손목·고정 depth 카메라(`assets/isaac/opti3_welding_scene/depth_cameras.usda`, 가정값은 `depth_camera.py`,
+설계 결정 "렌더 depth 단면 검증")를 두고, 같은 시나리오·같은 측정 위치에서 두 단면을 나란히 놓는다. 학습 파이프라인은 바뀌지 않는다.
+
+1. Isaac (터미널 1): `C:\isaacsim\python.bat sim_bridge\isaac_opti3_receiver.py --lockstep --exp <ID>` → `outputs/experiments/<ID>/depth/`
+   (`--depth-out`으로 다른 폴더, `--headless`도 됨. 손목은 용접 중 0.5초마다, 고정은 에피소드마다 한 장)
+2. 에피소드 (터미널 2): 평소처럼 `run_batch.py --exp <ID> ...` 또는 `expert_to_sim.py`. 보내는 쪽은 바꿀 것이 없다
+3. 비교: `python -m sim_errors.compare_depth --exp <ID>` (`--numpy-render`: 같은 자세의 numpy 광선 추적과도 비교,
+   `--stereo`/`--noise-mm`/`--dropout`: 노이즈를 넣어 봄, `--follower-urdf`: 관절 FK 카메라 위치 점검) → `depth/compare.json`
+
+Isaac 없이 흐름만: `python -m sim_errors.compare_depth outputs/scratch/depth --synthetic <시나리오 폴더>` (운동학 전문가 + numpy 광선 추적).
+
+렌더 점군 단면은 측정 위치를 렌더 카메라 자세에서 구한다(토치 팁의 추정 경로 진행도 + 30 mm). 추정 이음매 좌표의 패치에서 명목 면으로
+시작해 점마다 가까운 평면에 배정하고 다시 맞추기를 반복한 뒤, 계산 단면과 같은 폭만 남겨 `section_from_planes`(계산 단면과 같은 코드)로
+값을 낸다. 틈새는 필릿 = 웹 면 맨 아래의 바닥 평면 위 높이, 맞대기 = 두 개선 면 루트 끝 사이 거리이고 영상 줄마다 픽셀 반 칸을 보정한다.
+가접은 두 면 밖으로 솟은 뿌리선 근처 점 높이로 따로 잰다. 비교표의 높이는 양쪽 모두 가접을 뺀 값이다.
+
+손목 기록 `wrist/<시나리오>_r<reset_id>.npz`: `depth_u16`(n,h,w, 0.01 mm 단위), `K`, `T_base_cam`(n,4,4, OpenCV 광학 좌표를
+link0 기준, Replicator camera_params에서), `T_tcp_cam`, `azimuth`, `q`, `t`, `seq`, `s_arc`, `scenario`. 고정 기록
+`fixed/<시나리오>_r<reset_id>.npz`: `depth`(H,W float32 m), `K`, `T_base_cam`, `scenario`(배치 반영), `T_place`, `s_arc`
+(이음매 경로 모듈의 ICP 입력과 맞춘 형식).
+
 ## 오차별 단독 검증
 
 여러 오차가 섞인 에피소드로는 하나가 틀려도 묻히므로, 오차를 하나만 크게 과장해서 켠 시나리오로 따로 확인한다.
@@ -238,7 +265,7 @@ python sim_bridge\run_batch.py outputs\experiments\20261118-t-small\batch --out 
 - 규칙 상태기계 검사용 전체 주기(대기~후퇴) 에피소드를 묶음에 섞기: `--batch`는 용접 구간만 만든다. 전체 주기는 `episode` 없는 시나리오(`--n`)로 만든다.
 - 시편군 확장: T 필릿, ㄱ자 코너 필릿, 맞대기 V홈, 파이프 원주(둘 다 루트 패스)가 있다. 코너·V홈·파이프 Isaac 실행의 화면 확인, 파이프의 다른 자세(관 아래쪽 5G 전체, 세운 관 2G), 시편군 안에서 치수를 범위로 뽑는 것(사양 "치수 범위"), 코너의 선택 V홈, 맞대기 다층 패스, 실제 depth 카메라로 판 윗면 단차를 재는 정확도 확인은 아직.
 - 단독 묶음의 오차 서명 자동 비교 (지금은 `--single` 검증에서 눈으로 본다)
-- 렌더링한 depth 점군으로 실제 ICP 돌리기 (지금은 ICP 잔차를 분포에서 뽑음)
+- 렌더링한 depth 점군으로 실제 ICP 돌리기 (지금은 ICP 잔차를 분포에서 뽑음). 고정 카메라 점군 기록은 생겼다 (`--depth-out`)
 - 다층 용접의 비드 형상
-- 카메라 이미지 기록 (기록 전용, 정책 입력 아님)
+- 카메라 RGB 이미지 기록 (기록 전용, 정책 입력 아님). depth는 `receiver --depth-out`으로 기록한다
 - 정책을 Isaac에서 모는 실행기 (추종 오차가 들어간 닫힌 루프 평가). DAgger는 보류 (learning/README.md "다음 단계")

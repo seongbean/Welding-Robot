@@ -15,6 +15,7 @@ outputs/
 │   ├── episodes_isaac/<시편군>/       Isaac 에피소드 .npz + batch_report.json (run_batch.py)
 │   ├── data/                         frames.npz, splits.json, lerobot/ (learning.to_lerobot)
 │   ├── runs/<정책>/                  policy.pt, train_log.json, eval.json (learning.train_bc, evaluate)
+│   ├── depth/                        렌더 depth wrist/·fixed/ .npz, compare.json (receiver --depth-out, sim_errors.compare_depth)
 │   └── report.md                     표 (learning.run_experiment)
 ├── ci/<GitHub 실행 ID>/<정책>/        내려받은 실험 워크플로 결과 (eval.json, train_log.json)
 └── scratch/                          단독 시나리오·디버그. 지워도 되는 것
@@ -48,6 +49,7 @@ python -m learning.run_experiment --exp $E --jobs 8                         # �
 - `train_bc --exp`는 `--run <정책 이름>`이 있어야 출력 폴더를 정합니다.
 - `evaluate --exp`에서 경로가 아닌 정책 이름(`mlp_all`)은 `runs/<이름>/policy.pt`, 규칙 기준선(`rule`)은 `runs/rule/`.
 - `run_experiment --exp`는 하위 단계에도 `--exp`를 넘겨 같은 manifest에 기록합니다.
+- `isaac_opti3_receiver.py --exp`는 렌더 depth 기록(`depth/`)에만 쓰고, `compare_depth --exp`는 `depth/`와 `episodes_isaac/`을 읽습니다.
 
 ## git에 넣는 것과 넣지 않는 것
 
