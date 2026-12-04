@@ -1,0 +1,14 @@
+"""이음매 경로 계산 모듈: 모재 CAD + 고정 셀 depth 점군 → ICP → 이음매 경로 p(s)·이음매 좌표계·틈새 폭.
+
+numpy만 쓴다. 정책 파이프라인과 따로 돈다 (지금 학습 데이터는 sim_errors가 ICP 잔차를 분포에서 뽑는다).
+
+- cad.py: 시편군 네 개(T 필릿, ㄱ자 코너 필릿, 맞대기 V홈, 파이프 원주)의 명목 CAD 메시·표면 점·명목 이음매
+- icp.py: 점-평면 ICP (복셀 격자 최근접, 배치 사전분포, 방향별 관측 가능성)
+- extract.py: ICP 자세 → p(s)·이음매 좌표계, 점군 국소 평면 맞춤 → 틈새 폭·국소 이음매 어긋남
+- synth.py: 합성 고정 카메라 depth (래스터화, 노이즈·구멍·가림·튀는 점)
+- io.py: 캡처 파일(.npz) 형식 읽기·쓰기 (Isaac 렌더 캡처와 같은 형식)
+- compare.py: 캡처 여러 개에 ICP를 돌려 잔차를 학습 분포(config icp_xyz_mm·icp_rot_deg)와 비교
+"""
+from .cad import PartCAD                      # noqa: F401
+from .extract import SeamEstimate, estimate_seam   # noqa: F401
+from .icp import IcpResult, icp_point_to_plane     # noqa: F401

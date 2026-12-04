@@ -10,6 +10,7 @@
 | [`weld_teleop/`](weld_teleop/README.md) | ROS2 텔레옵 패키지: 리더 암(SO-101/102) → opti3 팔로워, IK와 안전 |
 | [`sim_bridge/`](sim_bridge/README.md) | Isaac Sim 연결: 수신기, 리더·전문가 송신기, 시나리오 묶음 실행(`run_batch.py`), 정책 실행기(`policy_to_sim.py`), 공유 제어 실행기(`shared_to_sim.py`) |
 | [`sim_errors/`](sim_errors/README.md) | 모재 오차 모델, 시나리오 생성, 규칙 전문가, 에피소드 기록·점검 |
+| [`seam_path/`](seam_path/README.md) | 이음매 경로 계산: 모재 CAD + 고정 depth 카메라 점군 → ICP → 경로 p(s)·이음매 좌표계·틈새 폭, ICP 잔차 대 학습 분포 비교 (정책과 아직 연결 안 함) |
 | [`learning/`](learning/README.md) | 에피소드 → 학습 데이터 변환, MLP/GRU 행동 복제, 닫힌 루프 평가, 공유 제어 규칙과 잔차 학습 프레임 |
 | `common/` | 공용 코드 (산출물 경로 규약 `paths.py`) |
 | `tools/` | 하드웨어 점검 스크립트 (`leader_probe.py`, `so102_urdf_check.py`) |

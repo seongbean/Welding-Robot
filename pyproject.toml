@@ -7,4 +7,4 @@ select = ["E", "F", "W"]
 ignore = ["E501"]
 
 [tool.pytest.ini_options]
-testpaths = ["weld_teleop/test", "sim_errors/test", "sim_bridge/test", "learning/test", "common/test"]
+testpaths = ["weld_teleop/test", "sim_errors/test", "sim_bridge/test", "learning/test", "common/test", "seam_path/test"]
