@@ -1,4 +1,5 @@
 """렌더 depth 단면 (depth_camera, depth_section, compare_depth) 시험. Isaac 없이 numpy 광선 추적으로 확인한다."""
+import copy
 import json
 import os
 
@@ -11,7 +12,7 @@ from sim_errors.compare_depth import main as compare_main
 from sim_errors.compare_depth import synthetic
 from sim_errors.depth_section import CloudSection, raycast_depth, workpiece_triangles
 from sim_errors.expert import ScriptedExpert
-from sim_errors.part_errors import DEG, MM, PartErrorModel, family_cfg, sample_scenario, save_scenario
+from sim_errors.part_errors import DEG, MM, PartErrorModel, family_cfg, sample_scenario, save_scenario, set_cam_bias
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CFG = yaml.safe_load(open(os.path.join(REPO, 'sim_errors', 'config', 'part_errors.yaml'), encoding='utf-8'))
@@ -61,6 +62,26 @@ def test_cloud_section_matches_computed(fam):
     assert abs(d[4]) < (1.2 if m.butt else 0.1) * DEG
     pe = cs.plane_error(res, 0.4)
     assert max(v[1] for v in pe.values()) < 0.1 * MM
+
+
+@pytest.mark.parametrize('fam', ('fillet_t', 'butt_v'))
+def test_cam_bias_in_both_sections(fam):
+    """손목 카메라 보정 오차(cam_bias)는 계산 단면과 렌더 점군 단면에 같이 들어가 렌더 − 계산 차이를 바꾸지 않는다."""
+    scn = _scenario(fam)
+    m, sp, K, T_cam, T_tool, depth = _wrist_frame(scn, 0.4)
+    pts, pix = dc.depth_to_points(depth, K, T_cam, sp['min_z'], sp['max_z'])
+    cs0 = CloudSection(scn)
+    s_look = cs0.s_look_from_tool(T_tool)
+    res0 = cs0.measure(pts, s_look, pix)
+    d0 = res0['section'] - m.section_fit(s_look, 0.4)
+    scn_b = set_cam_bias(copy.deepcopy(scn), [0.2, 0.5, 1.0, -0.5])
+    m_b, cs_b = PartErrorModel(scn_b), CloudSection(scn_b)
+    res_b = cs_b.measure(pts, s_look, pix)
+    assert res0['ok'] and res_b['ok']
+    bias = np.array([0.2 * MM, 0.5 * MM, 0.0, 1.0 * DEG, -0.5 * DEG])
+    assert np.allclose(m_b.section_fit(s_look, 0.4) - m.section_fit(s_look, 0.4), bias, atol=1e-9)
+    assert np.allclose(res_b['section'] - res0['section'], bias, atol=1e-9)
+    assert np.allclose(res_b['section'] - m_b.section_fit(s_look, 0.4), d0, atol=1e-9)
 
 
 @pytest.mark.parametrize('fam', ('butt_v', 'pipe_girth'))

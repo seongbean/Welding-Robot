@@ -11,6 +11,7 @@ ICP를 돌려 잔차 inv(T_place) · T_icp를 재고, 같은 시나리오 형상
 그리고 측정 쪽만: 국소 단면 어긋남 오차(좌우·높이, 형상 오차 포함 정답 대비), 틈새 폭 오차, ICP rmse, 이음매 방향 사후 표준편차.
 
     python -m seam_path.compare --captures outputs/experiments/<ID>/captures --exp <ID>      # 캡처 폴더 (하위 폴더 포함)
+    python -m seam_path.compare --exp <ID>      # captures/ 와 depth/fixed/ (Isaac receiver --depth-out 고정 카메라) 모두
     python -m seam_path.compare --synthetic 20 --family butt_v --exp <ID> --save-captures    # 합성으로 바로
 """
 from __future__ import annotations
@@ -172,7 +173,7 @@ def markdown(report: dict) -> str:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description='고정 카메라 캡처 ICP 잔차를 학습 분포와 비교')
-    ap.add_argument('--captures', help='캡처 .npz 폴더 (하위 폴더까지). --exp만 주면 captures/')
+    ap.add_argument('--captures', help='캡처 .npz 폴더 (하위 폴더까지). --exp만 주면 captures/와 depth/fixed/(Isaac 렌더)')
     ap.add_argument('--synthetic', type=int, default=0, help='캡처 대신 합성 N개 (시편군마다)')
     ap.add_argument('--family', nargs='+', default=['fillet_t', 'fillet_corner', 'butt_v', 'pipe_girth'],
                     help='--synthetic 시편군')
@@ -214,12 +215,16 @@ def main(argv=None) -> None:
                         return r
                     caps.append(_mk)
     else:
-        src = Path(a.captures) if a.captures else (paths.exp_dir(a.exp, 'captures') if a.exp else None)
-        if src is None:
+        if a.captures:
+            srcs = [Path(a.captures)]
+        elif a.exp:
+            # 합성 캡처(captures/)와 Isaac 렌더 고정 카메라 캡처(receiver --depth-out → depth/fixed/)를 모두 읽는다
+            srcs = [paths.exp_dir(a.exp, 'captures'), paths.exp_dir(a.exp, 'depth') / 'fixed']
+        else:
             ap.error('--captures, --exp, --synthetic 중 하나는 있어야 합니다')
-        files = sorted(src.rglob('*.npz'))
+        files = sorted(f for src in srcs if src.is_dir() for f in src.rglob('*.npz'))
         if not files:
-            ap.error(f'{src}에 캡처(.npz)가 없습니다')
+            ap.error(f'{", ".join(map(str, srcs))}에 캡처(.npz)가 없습니다')
         caps = [lambda p=p: load_capture(p, a.stride) for p in files]
     by_fam, train = {}, {}
     for get in caps:

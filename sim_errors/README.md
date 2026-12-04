@@ -165,7 +165,8 @@ poscoenc 시편의 선택 V홈은 아직 넣지 않았다. 여러 군 에피소�
 
 **손목 카메라 외부 보정 오차 (`sensors.cam_bias`, 기본 없음):** 카메라와 토치 사이 고정 변환이 조금 틀려 단면 측정이 늘
 같은 양만큼 치우친 경우다. 모든 측정(시작 구간 스캔 포함)의 좌우·높이·작업각·진행각에 같은 값을 더하고 틈새 폭은 그대로 둔다
-(이음매 좌표계의 고정 치우침으로 근사). 셀·카메라에 붙은 오차라 모든 에피소드에 같게 넣는다. 기본 정책(base-v1)은 이 치우침을
+(이음매 좌표계의 고정 치우침으로 근사). 렌더 depth 점군 단면(`depth_section.py`)도 같은 `section_from_planes`에서 더하므로
+`compare_depth`의 렌더 − 계산 차이에는 나타나지 않는다. 셀·카메라에 붙은 오차라 모든 에피소드에 같게 넣는다. 기본 정책(base-v1)은 이 치우침을
 모르고 단면을 그대로 따라가므로, 잔차 모델이 배울 "기본 정책이 틀리는 오차"로 쓴다 ([docs/residual-imitation.md](../docs/residual-imitation.md),
 첫 잔차 실험은 높이 0.5 mm, 작업각 1°). 시나리오 생성 `--cam-bias 좌우,높이,작업각,진행각`(mm, mm, deg, deg)이나 운동학 공유 제어
 실행기 `learning.shared_kinematic --cam-bias`로 넣는다. 난수 순서는 바뀌지 않아 같은 시드의 시나리오에 치우침만 더해진다.
@@ -279,4 +280,4 @@ link0 기준, Replicator camera_params에서), `T_tcp_cam`, `azimuth`, `q`, `t`,
 - 렌더링한 depth 점군으로 실제 ICP 돌리기 (지금은 ICP 잔차를 분포에서 뽑음). 고정 카메라 점군 기록은 생겼다 (`--depth-out`)
 - 다층 용접의 비드 형상
 - 카메라 RGB 이미지 기록 (기록 전용, 정책 입력 아님). depth는 `receiver --depth-out`으로 기록한다
-- 정책을 Isaac에서 모는 실행기 (추종 오차가 들어간 닫힌 루프 평가). DAgger는 보류 (learning/README.md "다음 단계")
+- 시뮬 전문가 DAgger: 보류 (learning/README.md "다음 단계"). 정책을 Isaac에서 모는 실행기는 생겼다 (`sim_bridge/policy_to_sim.py`)

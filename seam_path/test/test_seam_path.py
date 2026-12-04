@@ -167,3 +167,19 @@ def test_compare_cli_synthetic(tmp_path, cam_cfg):
     assert s['n'] == 1 and s['lateral']['measured'] and s['lateral']['training']
     assert (tmp_path / 'icp' / 'icp_report.md').is_file()
     assert not (tmp_path / 'icp' / '_tmp').exists()
+
+
+def test_compare_exp_reads_isaac_fixed_captures(tmp_path, monkeypatch, part_cfg, cam_cfg):
+    """--exp만 주면 합성 captures/와 Isaac 렌더 고정 카메라 depth/fixed/(receiver --depth-out)를 모두 읽는다."""
+    from common import paths
+    from seam_path import compare
+    monkeypatch.setenv(paths.ENV_VAR, str(tmp_path / 'outputs'))
+    exp = '20261204-test'
+    for sub, fam in (('captures/butt_v', 'butt_v'), ('depth/fixed', 'fillet_t')):
+        c = synth_capture(_scenario(part_cfg, fam), np.random.default_rng(0), _clean(cam_cfg))
+        save_capture(paths.exp_dir(exp) / sub / f'{fam}_0000.npz', **c)
+    cfg = tmp_path / 'cam.yaml'
+    cfg.write_text(yaml.safe_dump(cam_cfg), encoding='utf-8')
+    compare.main(['--exp', exp, '--camera-cfg', str(cfg), '--train-samples', '20', '--stride', '2'])
+    rep = json.loads((paths.exp_dir(exp, 'icp') / 'icp_report.json').read_text(encoding='utf-8'))
+    assert set(rep['families']) == {'butt_v', 'fillet_t'}

@@ -41,9 +41,9 @@ est.icp.summary()     # rmse, 인라이어 비율, 고정한 방향 수(n_frozen
 ```bash
 E=20261204-seam-icp
 python -m seam_path.synth --family butt_v --n 20 --exp $E                 # 합성 캡처 → captures/butt_v/
-python -m seam_path.compare --exp $E                                        # captures/ 아래 모두 → icp/icp_report.md
+python -m seam_path.compare --exp $E                                        # captures/, depth/fixed/ 아래 모두 → icp/icp_report.md
 python -m seam_path.compare --synthetic 20 --exp $E                         # 합성을 바로 만들어 비교 (네 군)
-python -m seam_path.compare --captures <Isaac 캡처 폴더> --out <폴더>        # Isaac 렌더 캡처
+python -m seam_path.compare --captures <Isaac 캡처 폴더> --out <폴더>        # Isaac 렌더 캡처 (receiver --exp면 <실험>/depth/fixed/, 위 --exp가 같이 읽음)
 ```
 
 ## 캡처 파일 (.npz)
