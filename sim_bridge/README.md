@@ -57,6 +57,13 @@ python sim_bridge\leader_to_sim.py --mock --follower-urdf C:\workspace\indy-ros2
 
 학습용 묶음은 receiver를 `--scenario` 없이(대량이면 `--headless --lockstep`) 한 번 띄워 두고 `run_batch.py`로 연달아 만든다. 시나리오 교체와 로봇 바로 놓기는 패킷으로 한다. receiver 관절 게인 기본값은 검증한 `kp 1e5 / kd 2e3`이다. 이전 값이 필요하면 `--kp 1e4 --kd 1e3`.
 
+**렌더 depth 기록:** receiver에 `--depth-out <폴더>`(또는 `--exp <ID>` → `outputs/experiments/<ID>/depth/`)를 주면 손목·고정 depth
+카메라(`assets/isaac/opti3_welding_scene/depth_cameras.usda`, 세션 층에 얹음)로 렌더 depth를 기록한다(`depth_capture.py`).
+손목 카메라는 용접 중 `--depth-period`(기본 0.5초)마다, 고정 카메라는 에피소드마다 한 번(로봇을 숨기고) 찍는다. 찍는 스텝에서만
+렌더하므로 `--headless --lockstep`과 같이 쓸 수 있고, 보내는 쪽(`run_batch.py`, `expert_to_sim.py`, `policy_to_sim.py`)은 그대로다.
+찍을 때 목표 마커와 이음매 선(빨강·파랑)은 잠깐 숨긴다. 비교는 [sim_errors/README.md](../sim_errors/README.md) "렌더 depth 단면 비교".
+GUI에서 카메라 위치를 보려면 `--usd assets\isaac\opti3_welding_scene\posco_torch_depth.usda`로 열거나 그 파일을 File > Open.
+
 ## 5. 학습 정책으로 몰기 (Isaac 정책 실행기)
 
 `policy_to_sim.py`는 규칙 전문가 대신 학습한 보정 정책(`learning.train_bc`의 `policy.pt`, 또는 규칙 기준선 `rule`)이 매 주기

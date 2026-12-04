@@ -1,0 +1,249 @@
+"""Isaac Sim 쪽 depth 카메라 기록 (isaac_opti3_receiver.py --depth-out에서만 import).
+
+손목 카메라(토치에 붙음)는 용접 중 일정 시뮬 시각마다, 고정 카메라는 에피소드마다 한 번(로봇을 숨기고) 렌더 depth를
+찍어 저장한다. 카메라 가정값과 좌표 규약은 sim_errors/depth_camera.py, 비교는 sim_errors/compare_depth.py.
+
+저장 (에피소드 = 시나리오 경로 + reset_id 하나)
+- <out>/wrist/<시나리오 이름>_r<reset_id>.npz : depth_u16 (n,h,w) uint16 [depth_scale m], K (가운데 영역 기준),
+  T_base_cam (n,4,4) 렌더 카메라 자세(OpenCV 광학, link0 기준, camera_params에서), T_tcp_cam (4,4) 장착 자세,
+  azimuth, q (n,6) 찍은 순간 관절, seq, t, s_arc (n,), view (n,16)·proj (n,16) 원자료, scenario (JSON), spec (JSON)
+- <out>/fixed/<시나리오 이름>_r<reset_id>.npz : 이음매 경로 모듈(ICP)과 맞춘 형식. depth (H,W) float32 m (0 = 없음),
+  K, T_base_cam (4,4), scenario (JSON, 배치 반영), T_place (4,4), s_arc. 더해서 camera, seq, t, reset_id, q,
+  T_base_cam_cmd (놓은 자세), view, proj
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import numpy as np
+from pxr import Gf, Usd, UsdGeom
+
+from sim_errors import depth_camera as dc
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CAMERA_LAYER = os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'depth_cameras.usda')
+
+
+def np_to_gf(T) -> Gf.Matrix4d:
+    return Gf.Matrix4d(np.asarray(T, dtype=float).T.tolist())   # USD는 행벡터 규약
+
+
+def gf_to_np(m) -> np.ndarray:
+    return np.array(m, dtype=float).T
+
+
+class DepthRig:
+    def __init__(self, stage, T_world_base: np.ndarray, out_dir: str, wrist: dict | None, fixed: dict | None,
+                 hide_paths=(), robot_path: str = '/World/indy', fixed_hide_robot: bool = True,
+                 settle_steps: int = 30, extra_renders: int = 2, log=print):
+        import omni.replicator.core as rep
+        self.rep = rep
+        self.stage = stage
+        self.T_wb = np.asarray(T_world_base, dtype=float)
+        self.T_bw = np.linalg.inv(self.T_wb)
+        self.out = out_dir
+        self.hide_paths = list(hide_paths)
+        self.robot_path = robot_path
+        self.fixed_hide_robot = fixed_hide_robot
+        self.settle_steps = settle_steps
+        self.extra_renders = extra_renders
+        self.log = log
+        self.specs = {'wrist': wrist, 'fixed': fixed}
+        if not (stage.GetPrimAtPath(dc.WRIST_PRIM).IsValid() and stage.GetPrimAtPath(dc.FIXED_PRIM).IsValid()):
+            stage.GetSessionLayer().subLayerPaths.append(CAMERA_LAYER)    # 저장되지 않는 세션 층에만 더함
+            log(f'[depth] 카메라 층 추가: {CAMERA_LAYER}')
+        # 카메라 값은 세션 층에 쓴다: 카메라 층이 세션 층 아래에 있으면 루트 층에 쓴 값은 세션 층 값에 가려진다
+        self.edit = stage.GetSessionLayer()
+        try:
+            rep.orchestrator.set_capture_on_play(True)
+        except Exception:
+            pass
+        self.cams = {}
+        for name, path in (('wrist', dc.WRIST_PRIM), ('fixed', dc.FIXED_PRIM)):
+            s = self.specs[name]
+            if s is None:
+                continue
+            prim = stage.GetPrimAtPath(path)
+            if not prim.IsValid():
+                raise RuntimeError(f'카메라 프림이 없습니다: {path}')
+            cam = UsdGeom.Camera(prim)
+            lens = dc.usd_lens(s)
+            with Usd.EditContext(stage, self.edit):
+                cam.GetFocalLengthAttr().Set(lens['focalLength'])
+                cam.GetHorizontalApertureAttr().Set(lens['horizontalAperture'])
+                cam.GetVerticalApertureAttr().Set(lens['verticalAperture'])
+                cam.GetClippingRangeAttr().Set(Gf.Vec2f(0.01, float(s['max_z']) * 1.2))   # 최소 거리는 저장 때 0으로 (가림은 남김)
+            rp = rep.create.render_product(path, (int(s['width']), int(s['height'])))
+            depth = rep.AnnotatorRegistry.get_annotator('distance_to_image_plane')
+            depth.attach([rp])
+            params = rep.AnnotatorRegistry.get_annotator('camera_params')
+            params.attach([rp])
+            self.cams[name] = {'prim': prim, 'rp': rp, 'depth': depth, 'params': params}
+            self._updates(name, False)
+        self.key = None
+        self.wrist_buf: dict[str, list] = {}
+        self.azimuth = None
+        self.steps_in_ep = 0
+        self.fixed_done = False
+        self.last_wrist_t = -1e9
+        self.phase = ''
+        self.s_arc = 0.0
+        self.scn = None
+        self.T_place = None
+        self.n_saved = {'wrist': 0, 'fixed': 0}
+        self.T_tcp_cam = None
+        self.T_fixed_cmd = np.eye(4)
+
+    # --- 렌더 제품 켜고 끄기 (찍을 때만 렌더해 속도 유지)
+    def _updates(self, name: str, on: bool) -> None:
+        try:
+            self.cams[name]['rp'].hydra_texture.set_updates_enabled(on)
+        except Exception:
+            pass
+
+    def _set_local(self, path: str, T_parent_child: np.ndarray) -> None:
+        with Usd.EditContext(self.stage, self.edit):
+            x = UsdGeom.Xformable(self.stage.GetPrimAtPath(path))
+            ops = x.GetOrderedXformOps()
+            op = ops[0] if len(ops) == 1 and ops[0].GetOpType() == UsdGeom.XformOp.TypeTransform else None
+            if op is None:
+                x.ClearXformOpOrder()
+                op = x.AddTransformOp()
+            op.Set(np_to_gf(T_parent_child))
+
+    # --- 패킷마다
+    def on_packet(self, msg: dict, workpiece) -> None:
+        scene = msg.get('scene') if isinstance(msg, dict) else None
+        if not isinstance(scene, dict) or workpiece is None:
+            return
+        key = (workpiece.path, msg.get('reset_id'))
+        if key != self.key:
+            self.flush()
+            self.key = key
+            self.wrist_buf = {}
+            self.azimuth = None
+            self.steps_in_ep = 0
+            self.fixed_done = False
+            self.last_wrist_t = -1e9
+        self.phase = str(scene.get('phase', ''))
+        self.s_arc = float(scene.get('s_arc', 0.0))
+        self.scn = workpiece.model.scn
+        self.T_place = workpiece.model.T_place
+        if self.specs['fixed'] is not None and not self.fixed_done:
+            T_cam = dc.T_base_fixed(self.specs['fixed'], workpiece.model)
+            self._set_local(dc.FIXED_PRIM, self.T_wb @ T_cam @ dc.FLIP)
+            self.T_fixed_cmd = T_cam
+        tgt = msg.get('target')
+        if (self.specs['wrist'] is not None and self.azimuth is None and self.phase == 'weld'
+                and isinstance(tgt, list) and len(tgt) == 7):
+            R_tool = dc.quat_xyzw_to_R(tgt[3:])
+            t_seam = workpiece.model.seam_est(np.array([0.0]))[1][0][:, 0]
+            self.azimuth = dc.wrist_azimuth(R_tool, t_seam)
+            self.T_tcp_cam = dc.T_tcp_tool() @ dc.T_tool_wrist(self.specs['wrist'], self.azimuth)
+            self._set_local(dc.WRIST_PRIM, self.T_tcp_cam @ dc.FLIP)
+            self.log(f'[depth] 손목 카메라 방향 {np.degrees(self.azimuth):.1f}° (툴 x축 기준)')
+
+    # --- 물리 스텝마다 (step 직전): 이번 스텝에 렌더가 필요하면 True
+    def want_render(self, t: float) -> bool:
+        if self.key is None:
+            return False
+        return self._fixed_due() or self._wrist_due(t)
+
+    def _fixed_due(self) -> bool:
+        return self.specs['fixed'] is not None and not self.fixed_done and self.steps_in_ep >= self.settle_steps
+
+    def _wrist_due(self, t: float) -> bool:
+        s = self.specs['wrist']
+        return (s is not None and self.azimuth is not None and self.phase == 'weld'
+                and t - self.last_wrist_t >= float(s['period']) - 1e-9)
+
+    def after_step(self, world, seq: int, t: float, q: np.ndarray) -> None:
+        """물리 스텝 뒤: 찍을 때가 되면 찍는다 (world.step(render=True) 뒤에 부름)."""
+        if self.key is None:
+            return
+        self.steps_in_ep += 1
+        if self._fixed_due():
+            self._capture_fixed(world, seq, t, q)
+        if self._wrist_due(t):
+            self._capture_wrist(world, seq, t, q)
+
+    def _grab(self, world, name: str, hide_robot: bool = False):
+        hidden = []
+        paths = self.hide_paths + ([self.robot_path] if hide_robot else [])
+        with Usd.EditContext(self.stage, self.edit):
+            for p in paths:
+                prim = self.stage.GetPrimAtPath(p)
+                if prim.IsValid():
+                    img = UsdGeom.Imageable(prim)
+                    hidden.append(img)
+                    img.GetVisibilityAttr().Set(UsdGeom.Tokens.invisible)
+        self._updates(name, True)
+        try:
+            for _ in range(1 + self.extra_renders):    # 렌더 파이프라인 지연을 비움 (물리는 진행 안 함)
+                world.render()
+            c = self.cams[name]
+            depth = np.array(c['depth'].get_data(), dtype=np.float32)
+            params = c['params'].get_data()
+        finally:
+            self._updates(name, False)
+            with Usd.EditContext(self.stage, self.edit):
+                for img in hidden:      # 세션 층 값만 지워 원래(루트 층) 표시 상태로 (그사이 바뀐 것도 살림)
+                    img.GetVisibilityAttr().Clear()
+        depth = np.squeeze(depth)
+        depth[~np.isfinite(depth)] = 0.0
+        s = self.specs[name]
+        depth[(depth < s['min_z']) | (depth > s['max_z'])] = 0.0     # 너무 가깝거나 먼 것은 값 없음
+        view = np.asarray(params['cameraViewTransform'], dtype=float).ravel()
+        proj = np.asarray(params['cameraProjection'], dtype=float).ravel()
+        T_base_cam = self.T_bw @ dc.T_from_view(view) @ dc.FLIP
+        return depth, T_base_cam, view, proj
+
+    def _capture_fixed(self, world, seq, t, q) -> None:
+        self.fixed_done = True
+        s = self.specs['fixed']
+        depth, T_base_cam, view, proj = self._grab(world, 'fixed', hide_robot=self.fixed_hide_robot)
+        path = os.path.join(self.out, 'fixed', self._stem() + '.npz')
+        dc.save_fixed(path, depth, dc.intrinsics(s), T_base_cam, self.scn, self.T_place, self.s_arc,
+                      T_base_cam_cmd=self.T_fixed_cmd, camera='fixed', seq=seq, t=t, reset_id=str(self.key[1]),
+                      q=np.asarray(q), view=view, proj=proj, spec=json.dumps(s, ensure_ascii=False))
+        self.n_saved['fixed'] += 1
+        valid = float(np.mean(depth > 0))
+        err = np.linalg.norm(T_base_cam[:3, 3] - self.T_fixed_cmd[:3, 3]) * 1e3
+        self.log(f'[depth] 고정 카메라 {os.path.basename(path)} (값 있는 픽셀 {valid:.0%}, 놓은 자세와 차이 {err:.2f} mm)')
+
+    def _capture_wrist(self, world, seq, t, q) -> None:
+        self.last_wrist_t = t
+        s = self.specs['wrist']
+        depth, T_base_cam, view, proj = self._grab(world, 'wrist')
+        u0, v0, w, h = dc.roi_window(s)
+        b = self.wrist_buf
+        for k, v in (('depth_u16', dc.encode_depth_u16(depth[v0:v0 + h, u0:u0 + w])), ('T_base_cam', T_base_cam),
+                     ('q', np.asarray(q, dtype=float)), ('seq', seq), ('t', t), ('s_arc', self.s_arc),
+                     ('view', view), ('proj', proj)):
+            b.setdefault(k, []).append(v)
+
+    def _stem(self) -> str:
+        return f'{os.path.splitext(os.path.basename(self.key[0]))[0]}_r{self.key[1]}'
+
+    def flush(self) -> None:
+        """지금 에피소드의 손목 기록을 파일로 (에피소드가 바뀔 때와 끝낼 때)."""
+        if self.key is None or not self.wrist_buf.get('t'):
+            return
+        s = self.specs['wrist']
+        u0, v0, _, _ = dc.roi_window(s)
+        path = os.path.join(self.out, 'wrist', self._stem() + '.npz')
+        frames = {k: np.array(v) for k, v in self.wrist_buf.items()}
+        dc.save_wrist(path, frames, dc.crop_K(dc.intrinsics(s), u0, v0), self.T_tcp_cam, self.azimuth, self.scn, s,
+                      reset_id=str(self.key[1]), T_world_base=self.T_wb)
+        self.n_saved['wrist'] += 1
+        self.log(f'[depth] 손목 카메라 {len(frames["t"])}장 → {path}')
+        self.wrist_buf = {}
+
+
+def scene_matrix(stage, path: str) -> np.ndarray:
+    prim = stage.GetPrimAtPath(path)
+    if not prim.IsValid():
+        return np.eye(4)
+    return gf_to_np(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()))
+

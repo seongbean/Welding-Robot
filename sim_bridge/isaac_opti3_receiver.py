@@ -24,6 +24,10 @@ Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으�
 - --lockstep: 보내는 쪽이 ack(응답한 seq)를 붙여 보내기 시작하면, 스텝마다 그 답을 받은 뒤에 다음 스텝을 밟는다
   (--lockstep-timeout 넘게 안 오면 그냥 진행하고, 다음 ack가 올 때까지 잠금을 푼다). --headless와 같이 쓰면
   실시간보다 빠르게, 렌더링과 상관없이 같은 결과를 낸다.
+- --depth-out DIR (또는 --exp ID → outputs/experiments/<ID>/depth): 손목·고정 depth 카메라(assets/.../depth_cameras.usda)를
+  장면에 얹고 렌더 depth를 기록한다 (sim_bridge/depth_capture.py). 손목 = 용접 중 --depth-period초마다,
+  고정 = 에피소드마다 한 번(로봇 숨김). 찍는 스텝에서만 렌더하므로 --headless에서도 된다. 물리·패킷 흐름은 그대로.
+  비교: python -m sim_errors.compare_depth (렌더 단면 vs 계산 단면). 가정값은 sim_errors/depth_camera.py.
 """
 from __future__ import annotations
 
@@ -54,6 +58,13 @@ ap.add_argument('--headless', action='store_true')
 ap.add_argument('--base-link', default='/World/indy/link0', help='URDF base_frame(link0)에 해당하는 prim')
 ap.add_argument('--no-marker', action='store_true', help='목표 포즈 마커 끄기')
 ap.add_argument('--scenario', help='모재 오차 시나리오 JSON (sim_errors/make_scenarios.py)')
+ap.add_argument('--depth-out', help='렌더 depth 기록 폴더 (wrist/, fixed/). 주면 depth 카메라를 켬')
+ap.add_argument('--exp', help='실험 ID: --depth-out 기본값을 outputs/experiments/<ID>/depth로')
+ap.add_argument('--depth-period', type=float, help='손목 카메라 찍는 주기 [s 시뮬 시각] (기본 depth_camera.WRIST)')
+ap.add_argument('--wrist-roi', type=int, help='손목 depth 저장 영역 한 변 [픽셀], 0 = 전체 (기본 256)')
+ap.add_argument('--no-wrist-cam', action='store_true', help='손목 카메라 끄기')
+ap.add_argument('--no-fixed-cam', action='store_true', help='고정 카메라 끄기')
+ap.add_argument('--fixed-show-robot', action='store_true', help='고정 카메라를 찍을 때 로봇을 숨기지 않음')
 args = ap.parse_args()
 
 from isaacsim import SimulationApp  # noqa: E402
@@ -262,6 +273,21 @@ def apply_reset(q) -> None:
 idx, target = setup()
 marker, marker_op = (None, None) if args.no_marker else make_marker(omni.usd.get_context().get_stage())
 workpiece = Workpiece(omni.usd.get_context().get_stage(), args.scenario) if args.scenario else None
+rig = None
+if args.depth_out or args.exp:
+    from common import paths as out_paths
+    from sim_bridge.depth_capture import DepthRig
+    from sim_errors import depth_camera as dc
+    depth_dir = args.depth_out or str(out_paths.exp_dir(args.exp, 'depth'))
+    rig = DepthRig(omni.usd.get_context().get_stage(), np.array(base_matrix(omni.usd.get_context().get_stage())).T,
+                   depth_dir,
+                   None if args.no_wrist_cam else dc.spec(dc.WRIST, period=args.depth_period, roi=args.wrist_roi),
+                   None if args.no_fixed_cam else dc.FIXED,
+                   hide_paths=[MARKER_ROOT, WP_ROOT + '/seam_true', WP_ROOT + '/seam_est'],
+                   robot_path=args.prim, fixed_hide_robot=not args.fixed_show_robot,
+                   log=lambda m: print(m, flush=True))
+    out_paths.record_stage(args.exp, 'depth_capture', depth_out=depth_dir, usd=args.usd)
+    print(f'[receiver] depth 기록 → {depth_dir}')
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind(addr(args.listen))
 sock.setblocking(False)
@@ -315,6 +341,11 @@ def handle(data: bytes) -> None:
             workpiece.update(float(scene.get('s_arc', 0.0)))
         except (ValueError, TypeError) as e:
             print(f'[receiver] scene 무시: {e}')
+    if rig is not None:
+        try:
+            rig.on_packet(msg, workpiece)
+        except (ValueError, TypeError, KeyError) as e:
+            print(f'[receiver] depth 무시: {e}')
 
 
 def drain() -> None:
@@ -343,14 +374,18 @@ try:
             if last_ack is None or last_ack < seq:
                 locked = False           # 보내는 쪽이 멈춤: 다음 ack까지 자유 진행
         robot.apply_action(ArticulationAction(joint_positions=target))
-        world.step(render=not args.headless)
+        world.step(render=not args.headless or (rig is not None and rig.want_render((seq + 1) * PHYS_DT)))
         if world.is_playing():
             seq += 1
             q_meas = robot.get_joint_positions()[idx]
+            if rig is not None:
+                rig.after_step(world, seq, seq * PHYS_DT, q_meas)
             sock.sendto(json.dumps({'q': q_meas.tolist(), 'rx': n_rx, 'seq': seq, 't': seq * PHYS_DT,
                                     'reset_id': reset_id}).encode(), reply)
 except KeyboardInterrupt:
     pass
 finally:
+    if rig is not None:
+        rig.flush()
     sock.close()
     app.close()

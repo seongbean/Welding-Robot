@@ -8,3 +8,9 @@ OPTi3 + 용접 토치(OPTi3_weld_torch_short) 장면
 
 주의: 임포트된 관절 Drive 강성이 매우 낮아 그냥 Play 하면 로봇이 중력에 처진다.
       코드에서 게인을 kp=1e4, kd=1e3 (rad 기준) 정도로 올려서 쓴다.
+
+depth 카메라 (렌더 depth 단면 비교용, sim_errors/depth_camera.py 가정값에서 생성)
+  - depth_cameras.usda : /World/indy/link6/tcp/wrist_depth_cam (손목, 토치와 같이 움직임), /World/cell_depth_cam (셀 고정)
+  - posco_torch_depth.usda : depth_cameras.usda + posco_torch.usd. GUI에서 카메라를 볼 때 연다
+  - 다시 만들기: python tools/make_depth_camera_layer.py (가정값을 바꾼 뒤)
+  - receiver --depth-out 은 posco_torch.usd를 열고 depth_cameras.usda를 세션 층에 얹어 에피소드마다 카메라 자세를 놓는다
