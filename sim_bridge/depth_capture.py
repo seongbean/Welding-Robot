@@ -25,6 +25,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAMERA_LAYER = os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'depth_cameras.usda')
 
 
+MAX_ERRORS = 3          # 카메라마다 이만큼 연달아 실패하면 그 카메라를 끈다
+RETRY_RENDERS = 5       # depth가 아직 비어 있을 때 더 렌더하는 횟수
+
+
 def np_to_gf(T) -> Gf.Matrix4d:
     return Gf.Matrix4d(np.asarray(T, dtype=float).T.tolist())   # USD는 행벡터 규약
 
@@ -50,6 +54,7 @@ class DepthRig:
         self.extra_renders = extra_renders
         self.log = log
         self.specs = {'wrist': wrist, 'fixed': fixed}
+        self.spec0 = dict(self.specs)      # 실패로 카메라를 꺼도 이미 찍은 장을 저장할 때 쓰는 원래 사양
         if not (stage.GetPrimAtPath(dc.WRIST_PRIM).IsValid() and stage.GetPrimAtPath(dc.FIXED_PRIM).IsValid()):
             stage.GetSessionLayer().subLayerPaths.append(CAMERA_LAYER)    # 저장되지 않는 세션 층에만 더함
             log(f'[depth] 카메라 층 추가: {CAMERA_LAYER}')
@@ -92,6 +97,7 @@ class DepthRig:
         self.scn = None
         self.T_place = None
         self.n_saved = {'wrist': 0, 'fixed': 0}
+        self.errors: dict[str, int] = {}
         self.T_tcp_cam = None
         self.T_fixed_cmd = np.eye(4)
 
@@ -163,10 +169,19 @@ class DepthRig:
         if self.key is None:
             return
         self.steps_in_ep += 1
-        if self._fixed_due():
-            self._capture_fixed(world, seq, t, q)
-        if self._wrist_due(t):
-            self._capture_wrist(world, seq, t, q)
+        for name, due, cap in (('fixed', self._fixed_due(), self._capture_fixed),
+                               ('wrist', self._wrist_due(t), self._capture_wrist)):
+            if not due:
+                continue
+            try:
+                cap(world, seq, t, q)
+            except Exception:   # 찍기 실패로 시뮬(로봇 제어)이 꺼지지 않게: 원인을 출력하고, 거듭 실패하면 그 카메라만 끈다
+                import traceback
+                self.errors[name] = self.errors.get(name, 0) + 1
+                self.log(f'[depth] {name} 카메라 찍기 실패 {self.errors[name]}번째:\n{traceback.format_exc()}')
+                if self.errors[name] >= MAX_ERRORS:
+                    self.specs[name] = None
+                    self.log(f'[depth] {name} 카메라를 끕니다 ({MAX_ERRORS}번 실패). 위 오류를 보내 주세요.')
 
     def _grab(self, world, name: str, hide_robot: bool = False):
         hidden = []
@@ -180,19 +195,27 @@ class DepthRig:
                     img.GetVisibilityAttr().Set(UsdGeom.Tokens.invisible)
         self._updates(name, True)
         try:
-            for _ in range(1 + self.extra_renders):    # 렌더 파이프라인 지연을 비움 (물리는 진행 안 함)
-                world.render()
             c = self.cams[name]
-            depth = np.array(c['depth'].get_data(), dtype=np.float32)
+            s = self.specs[name]
+            want = (int(s['height']), int(s['width']))
+            depth = None
+            for k in range(1 + self.extra_renders + RETRY_RENDERS):   # 렌더 파이프라인 지연을 비움 (물리는 진행 안 함)
+                world.render()
+                if k < self.extra_renders:
+                    continue
+                depth = np.squeeze(np.array(c['depth'].get_data(), dtype=np.float32))
+                if depth.shape == want:     # 렌더 제품을 막 켠 첫 장은 빈 배열일 수 있다
+                    break
+            if depth is None or depth.shape != want:
+                raise RuntimeError(f'{name} depth 크기 {None if depth is None else depth.shape}, 기대 {want} '
+                                   f'(렌더 {1 + self.extra_renders + RETRY_RENDERS}번 뒤)')
             params = c['params'].get_data()
         finally:
             self._updates(name, False)
             with Usd.EditContext(self.stage, self.edit):
                 for img in hidden:      # 세션 층 값만 지워 원래(루트 층) 표시 상태로 (그사이 바뀐 것도 살림)
                     img.GetVisibilityAttr().Clear()
-        depth = np.squeeze(depth)
         depth[~np.isfinite(depth)] = 0.0
-        s = self.specs[name]
         depth[(depth < s['min_z']) | (depth > s['max_z'])] = 0.0     # 너무 가깝거나 먼 것은 값 없음
         view = np.asarray(params['cameraViewTransform'], dtype=float).ravel()
         proj = np.asarray(params['cameraProjection'], dtype=float).ravel()
@@ -230,7 +253,7 @@ class DepthRig:
         """지금 에피소드의 손목 기록을 파일로 (에피소드가 바뀔 때와 끝낼 때)."""
         if self.key is None or not self.wrist_buf.get('t'):
             return
-        s = self.specs['wrist']
+        s = self.spec0['wrist']
         u0, v0, _, _ = dc.roi_window(s)
         path = os.path.join(self.out, 'wrist', self._stem() + '.npz')
         frames = {k: np.array(v) for k, v in self.wrist_buf.items()}

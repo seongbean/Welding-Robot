@@ -23,6 +23,9 @@ from sim_errors import depth_camera as dc  # noqa: E402
 from sim_errors.part_errors import PartErrorModel, family_cfg, sample_scenario  # noqa: E402
 
 
+EMPTY = {}     # 카메라 프림 경로 → 빈 depth를 돌려줄 남은 횟수 (렌더 제품을 막 켠 첫 장 흉내)
+
+
 class _Annot:
     def __init__(self, name, stage):
         self.name, self.stage, self.rp = name, stage, None
@@ -33,6 +36,9 @@ class _Annot:
     def get_data(self):
         path, (w, h) = self.rp.path, self.rp.res
         if self.name == 'distance_to_image_plane':
+            if EMPTY.get(path, 0) > 0:
+                EMPTY[path] -= 1
+                return np.zeros((0,), dtype=np.float32)
             return np.full((h, w), 0.12, dtype=np.float32)
         M = UsdGeom.Xformable(self.stage.GetPrimAtPath(path)).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
         T = np.array(M, dtype=float).T                       # 월드 기준 USD 카메라 자세
@@ -102,3 +108,42 @@ def test_rig_conventions_and_files(tmp_path, monkeypatch):
     assert json.loads(str(f['scenario']))['T_nominal'] == model.scn['T_nominal']
     assert f['depth'].shape == (dc.FIXED['height'], dc.FIXED['width'])
     np.testing.assert_allclose(f['T_place'], model.T_place)
+
+
+def test_rig_survives_empty_and_failed_frames(tmp_path, monkeypatch):
+    """depth가 처음 몇 번 비어 있으면 더 렌더해서 찍고, 끝내 비면 오류를 출력하고 넘어간다 (시뮬은 계속)."""
+    stage = Usd.Stage.Open(os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'posco_torch.usd'))
+    omni = types.ModuleType('omni')
+    omni.replicator = types.ModuleType('omni.replicator')
+    rep = _fake_rep(stage)
+    omni.replicator.core = rep
+    monkeypatch.setitem(sys.modules, 'omni', omni)
+    monkeypatch.setitem(sys.modules, 'omni.replicator', omni.replicator)
+    monkeypatch.setitem(sys.modules, 'omni.replicator.core', rep)
+    from sim_bridge.depth_capture import RETRY_RENDERS, DepthRig, scene_matrix
+
+    EMPTY.clear()
+    EMPTY[dc.WRIST_PRIM] = 2                        # 첫 장은 두 번 빈 뒤에 채워짐
+    EMPTY[dc.FIXED_PRIM] = 10 ** 6                  # 고정은 끝내 빔
+    logs = []
+    T_wb = scene_matrix(stage, '/World/indy/link0')
+    rig = DepthRig(stage, T_wb, str(tmp_path), dc.spec(dc.WRIST, period=0.5, roi=64), dc.FIXED,
+                   settle_steps=3, extra_renders=0, log=logs.append)
+    cfg = __import__('yaml').safe_load(open(os.path.join(REPO, 'sim_errors', 'config', 'part_errors.yaml'), encoding='utf-8'))
+    model = PartErrorModel(sample_scenario(family_cfg(cfg), np.random.default_rng(0), 0))
+    workpiece = types.SimpleNamespace(path='/x/t_0002.json', model=model)
+    T_tool = np.linalg.inv(T_wb) @ scene_matrix(stage, '/World/indy/link6/tcp') @ dc.T_tcp_tool()
+    from sim_errors.part_errors import R_to_quat_xyzw
+    target = list(T_tool[:3, 3]) + list(R_to_quat_xyzw(T_tool[:3, :3]))
+    world = types.SimpleNamespace(render=lambda: None)
+    for k in range(40):
+        rig.on_packet({'scene': {'phase': 'weld', 's_arc': 0.0}, 'reset_id': 1, 'target': target}, workpiece)
+        rig.after_step(world, k + 1, (k + 1) / 60.0, np.zeros(6))
+    rig.flush()
+    w = dc.load_wrist(str(tmp_path / 'wrist' / 't_0002_r1.npz'))
+    assert len(w['t']) == 2 and w['depth'].shape == (2, 64, 64)
+    assert not (tmp_path / 'fixed' / 't_0002_r1.npz').exists()
+    fails = [m for m in logs if 'fixed 카메라 찍기 실패' in m]
+    assert len(fails) == 1 and 'depth 크기 (0,)' in fails[0] and str(1 + RETRY_RENDERS) in fails[0]
+    # 숨긴 로봇은 실패해도 원래대로
+    assert UsdGeom.Imageable(stage.GetPrimAtPath('/World/indy')).ComputeVisibility() == UsdGeom.Tokens.inherited
