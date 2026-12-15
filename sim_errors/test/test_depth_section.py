@@ -239,3 +239,15 @@ def test_compare_synthetic_end_to_end(tmp_path):
     assert 'diff_recorded' in s
     res = json.load(open(out / 'compare.json', encoding='utf-8'))
     assert res['files'][0]['episode'] == 't_0001.npz'
+
+
+def test_stale_render_pose_detected():
+    """Isaac camera_params가 첫 자세에 멈춰 있으면(관절은 움직임) 알아챈다 → compare가 관절 FK 자세를 쓴다."""
+    from sim_errors.compare_depth import stale_render_pose
+    T = np.repeat(np.eye(4)[None], 3, axis=0)
+    q = np.zeros((3, 6))
+    assert not stale_render_pose({'T_base_cam': T, 'q': q})
+    q[1:, 0] = 0.1
+    assert stale_render_pose({'T_base_cam': T, 'q': q})
+    T[2, 0, 3] = 0.01
+    assert not stale_render_pose({'T_base_cam': T, 'q': q})

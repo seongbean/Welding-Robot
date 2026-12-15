@@ -188,7 +188,9 @@ python sim_bridge\run_batch.py outputs\experiments\20261118-t-small\batch --out 
    (`--depth-out`으로 다른 폴더, `--headless`도 됨. 손목은 용접 중 0.5초마다, 고정은 에피소드마다 한 장)
 2. 에피소드 (터미널 2): 평소처럼 `run_batch.py --exp <ID> ...` 또는 `expert_to_sim.py`. 보내는 쪽은 바꿀 것이 없다
 3. 비교: `python -m sim_errors.compare_depth --exp <ID>` (`--numpy-render`: 같은 자세의 numpy 광선 추적과도 비교,
-   `--stereo`/`--noise-mm`/`--dropout`: 노이즈를 넣어 봄, `--follower-urdf`: 관절 FK 카메라 위치 점검) → `depth/compare.json`
+   `--stereo`/`--noise-mm`/`--dropout`: 노이즈를 넣어 봄) → `depth/compare.json`. Isaac 기록에는 `--follower-urdf <opti3.urdf>`를
+   꼭 준다: 물리로 움직인 링크 자세가 USD에 바로 쓰이지 않아 Replicator `camera_params`의 손목 카메라 자세가 첫 장 자세에 멈춰
+   있으므로(depth 영상 자체는 움직인 카메라에서 렌더됨), 기록한 관절각의 FK × 장착 자세를 쓴다(`--pose auto`, 1 mm 넘게 다르면 FK)
 
 Isaac 없이 흐름만: `python -m sim_errors.compare_depth outputs/scratch/depth --synthetic <시나리오 폴더>` (운동학 전문가 + numpy 광선 추적).
 

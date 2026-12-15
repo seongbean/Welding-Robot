@@ -124,7 +124,7 @@ def test_rig_survives_empty_and_failed_frames(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'omni', omni)
     monkeypatch.setitem(sys.modules, 'omni.replicator', omni.replicator)
     monkeypatch.setitem(sys.modules, 'omni.replicator.core', rep)
-    from sim_bridge.depth_capture import RETRY_RENDERS, DepthRig, scene_matrix
+    from sim_bridge.depth_capture import IDLE_STEPS, RETRY_RENDERS, DepthRig, scene_matrix
 
     EMPTY.clear()
     EMPTY[dc.WRIST_PRIM] = 2                        # 첫 장은 두 번 빈 뒤에 채워짐
@@ -143,9 +143,12 @@ def test_rig_survives_empty_and_failed_frames(tmp_path, monkeypatch):
     for k in range(40):
         rig.on_packet({'scene': {'phase': 'weld', 's_arc': 0.0}, 'reset_id': 1, 'target': target}, workpiece)
         rig.after_step(world, k + 1, (k + 1) / 60.0, np.zeros(6))
-    rig.flush()
+    # 보내는 쪽이 멈춘 뒤(패킷 없음)에는 마지막 패킷이 weld여도 더 찍지 않고, 바로 파일로 쓴다
+    for k in range(40, 400):
+        rig.after_step(world, k + 1, (k + 1) / 60.0, np.zeros(6))
     w = dc.load_wrist(str(tmp_path / 'wrist' / 't_0002_r1.npz'))
-    assert len(w['t']) == 2 and w['depth'].shape == (2, 64, 64)
+    assert w['t'].max() <= (40 + IDLE_STEPS + 1) / 60.0 and w['depth'].shape[1:] == (64, 64)
+    rig.flush()
     assert not (tmp_path / 'fixed' / 't_0002_r1.npz').exists()
     fails = [m for m in logs if 'fixed 카메라 찍기 실패' in m]
     assert len(fails) == 1 and 'depth 크기 (0,)' in fails[0] and str(1 + RETRY_RENDERS) in fails[0]
