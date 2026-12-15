@@ -191,6 +191,9 @@ python sim_bridge\run_batch.py outputs\experiments\20261118-t-small\batch --out 
    `--stereo`/`--noise-mm`/`--dropout`: 노이즈를 넣어 봄) → `depth/compare.json`. Isaac 기록에는 `--follower-urdf <opti3.urdf>`를
    꼭 준다: 물리로 움직인 링크 자세가 USD에 바로 쓰이지 않아 Replicator `camera_params`의 손목 카메라 자세가 첫 장 자세에 멈춰
    있으므로(depth 영상 자체는 움직인 카메라에서 렌더됨), 기록한 관절각의 FK × 장착 자세를 쓴다(`--pose auto`, 1 mm 넘게 다르면 FK)
+   진단 `--lag-search N`: 렌더 영상이 기록 관절각보다 몇 물리 스텝 전 자세를 보여 주는지 찾는다(에피소드의 `q_meas`로 1~N 스텝 전 자세로도
+   재 보고 면 오차가 가장 작은 스텝을 씀, 표에 "렌더가 보여 준 자세의 늦음"). receiver가 렌더 완료를 기다려 찍으면 모두 0이어야 한다.
+   두 주 면 중 하나에 점이 20개 미만이거나 뿌리선이 추정 이음매에서 15 mm 넘게 떨어지면 그 장은 실패(`face_missing`/`bad_fit`)로 남긴다
 
 Isaac 없이 흐름만: `python -m sim_errors.compare_depth outputs/scratch/depth --synthetic <시나리오 폴더>` (운동학 전문가 + numpy 광선 추적).
 

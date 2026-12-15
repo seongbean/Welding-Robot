@@ -55,8 +55,20 @@ def _fake_rep(stage):
     rep = types.ModuleType('omni.replicator.core')
     rep.create = types.SimpleNamespace(render_product=lambda path, res: RP(path, res))
     rep.AnnotatorRegistry = types.SimpleNamespace(get_annotator=lambda name: _Annot(name, stage))
-    rep.orchestrator = types.SimpleNamespace(set_capture_on_play=lambda on: None)
+    calls = {'step': [], 'capture_on_play': []}
+
+    def step(**kw):
+        calls['step'].append(kw)
+        if STEP_FAILS:
+            raise RuntimeError('no step')
+
+    rep.orchestrator = types.SimpleNamespace(set_capture_on_play=lambda on: calls['capture_on_play'].append(on),
+                                             step=step)
+    rep.calls = calls
     return rep
+
+
+STEP_FAILS = []     # 비어 있지 않으면 가짜 orchestrator.step이 실패 (옛 Replicator 흉내)
 
 
 def test_rig_conventions_and_files(tmp_path, monkeypatch):
@@ -154,3 +166,42 @@ def test_rig_survives_empty_and_failed_frames(tmp_path, monkeypatch):
     assert len(fails) == 1 and 'depth 크기 (0,)' in fails[0] and str(1 + RETRY_RENDERS) in fails[0]
     # 숨긴 로봇은 실패해도 원래대로
     assert UsdGeom.Imageable(stage.GetPrimAtPath('/World/indy')).ComputeVisibility() == UsdGeom.Tokens.inherited
+
+
+def test_rig_waits_for_render(tmp_path, monkeypatch):
+    """찍기는 orchestrator.step(wait_for_render=True, 물리·시간 진행 없음)으로, 못 쓰면 world.render() 반복으로."""
+    stage = Usd.Stage.Open(os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'posco_torch.usd'))
+    omni = types.ModuleType('omni')
+    omni.replicator = types.ModuleType('omni.replicator')
+    rep = _fake_rep(stage)
+    omni.replicator.core = rep
+    monkeypatch.setitem(sys.modules, 'omni', omni)
+    monkeypatch.setitem(sys.modules, 'omni.replicator', omni.replicator)
+    monkeypatch.setitem(sys.modules, 'omni.replicator.core', rep)
+    from sim_bridge.depth_capture import DepthRig, scene_matrix
+
+    EMPTY.clear()
+    STEP_FAILS.clear()
+    renders = []
+    world = types.SimpleNamespace(render=lambda: renders.append(1))
+    T_wb = scene_matrix(stage, '/World/indy/link0')
+    logs = []
+    rig = DepthRig(stage, T_wb, str(tmp_path), None, dc.FIXED, settle_steps=1, extra_renders=2, log=logs.append)
+    assert rep.calls['capture_on_play'] == [False]
+    depth, T, _, _ = rig._grab(world, 'fixed')
+    assert depth.shape == (dc.FIXED['height'], dc.FIXED['width']) and not renders
+    assert rep.calls['step'] == [dict(rt_subframes=3, delta_time=0.0, pause_timeline=False, wait_for_render=True)]
+
+    STEP_FAILS.append(1)
+    rig2 = DepthRig(stage, T_wb, str(tmp_path), None, dc.FIXED, settle_steps=1, extra_renders=2, log=logs.append)
+    depth, T, _, _ = rig2._grab(world, 'fixed')
+    assert depth.shape == (dc.FIXED['height'], dc.FIXED['width']) and len(renders) == 3 and not rig2.sync
+    assert any('world.render() 반복' in m for m in logs) and rep.calls['capture_on_play'][-1] is True
+    rig2._grab(world, 'fixed')                    # 한 번 실패하면 다시 시도하지 않음
+    assert len(rep.calls['step']) == 2 and len(renders) == 6
+    STEP_FAILS.clear()
+
+    rig3 = DepthRig(stage, T_wb, str(tmp_path), None, dc.FIXED, settle_steps=1, extra_renders=2, sync=False,
+                    log=logs.append)
+    rig3._grab(world, 'fixed')                    # 예전 방식 (--depth-render-defaults)
+    assert len(rep.calls['step']) == 2 and len(renders) == 9

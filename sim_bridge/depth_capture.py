@@ -42,7 +42,7 @@ def gf_to_np(m) -> np.ndarray:
 class DepthRig:
     def __init__(self, stage, T_world_base: np.ndarray, out_dir: str, wrist: dict | None, fixed: dict | None,
                  hide_paths=(), robot_path: str = '/World/indy', fixed_hide_robot: bool = True,
-                 settle_steps: int = 30, extra_renders: int = 2, log=print):
+                 settle_steps: int = 30, extra_renders: int = 2, sync: bool = True, log=print):
         import omni.replicator.core as rep
         self.rep = rep
         self.stage = stage
@@ -62,8 +62,11 @@ class DepthRig:
             log(f'[depth] 카메라 층 추가: {CAMERA_LAYER}')
         # 카메라 값은 세션 층에 쓴다: 카메라 층이 세션 층 아래에 있으면 루트 층에 쓴 값은 세션 층 값에 가려진다
         self.edit = stage.GetSessionLayer()
+        # 찍기는 rep.orchestrator.step(wait_for_render=True)로 한다: 그 장의 렌더가 끝난 depth를 받는다.
+        # 재생 중 자동 캡처는 끈다 (켜 두면 annotator 값이 앞서 렌더한 장의 것일 수 있다)
+        self.sync = sync
         try:
-            rep.orchestrator.set_capture_on_play(True)
+            rep.orchestrator.set_capture_on_play(not sync)
         except Exception:
             pass
         self.cams = {}
@@ -196,6 +199,35 @@ class DepthRig:
                     self.specs[name] = None
                     self.log(f'[depth] {name} 카메라를 끕니다 ({MAX_ERRORS}번 실패). 위 오류를 보내 주세요.')
 
+    def _render_sync(self, world) -> None:
+        """렌더가 끝날 때까지 기다려 찍는다. 물리는 진행하지 않는다 (world.render()와 같은 설정으로 막음).
+
+        rep.orchestrator.step을 못 쓰면 (옛 Replicator 등) 알리고 world.render() 반복으로 돌아간다."""
+        try:
+            import carb
+            settings = carb.settings.get_settings()
+        except Exception:
+            settings = None
+        key = '/app/player/playSimulations'
+        old = settings.get(key) if settings is not None else None
+        try:
+            if settings is not None:
+                settings.set_bool(key, False)
+            self.rep.orchestrator.step(rt_subframes=1 + self.extra_renders, delta_time=0.0,
+                                       pause_timeline=False, wait_for_render=True)
+        except Exception as e:
+            self.sync = False
+            self.log(f'[depth] rep.orchestrator.step 실패 ({e!r}): world.render() 반복으로 찍습니다')
+            try:
+                self.rep.orchestrator.set_capture_on_play(True)
+            except Exception:
+                pass
+            for _ in range(1 + self.extra_renders):
+                world.render()
+        finally:
+            if settings is not None:
+                settings.set_bool(key, True if old is None else bool(old))
+
     def _grab(self, world, name: str, hide_robot: bool = False):
         hidden = []
         paths = self.hide_paths + ([self.robot_path] if hide_robot else [])
@@ -213,9 +245,14 @@ class DepthRig:
             want = (int(s['height']), int(s['width']))
             depth = None
             for k in range(1 + self.extra_renders + RETRY_RENDERS):   # 렌더 파이프라인 지연을 비움 (물리는 진행 안 함)
-                world.render()
-                if k < self.extra_renders:
-                    continue
+                if self.sync:
+                    if k < self.extra_renders:
+                        continue
+                    self._render_sync(world)
+                else:
+                    world.render()
+                    if k < self.extra_renders:
+                        continue
                 depth = np.squeeze(np.array(c['depth'].get_data(), dtype=np.float32))
                 if depth.shape == want:     # 렌더 제품을 막 켠 첫 장은 빈 배열일 수 있다
                     break

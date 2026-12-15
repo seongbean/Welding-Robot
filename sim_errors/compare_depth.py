@@ -79,7 +79,7 @@ def stale_render_pose(rec: dict) -> bool:
 
 def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_mm: float = 0.0, stereo: bool = False,
                  dropout: float = 0.0, numpy_render: bool = False, urdf: str | None = None, stride: int = 1,
-                 pose: str = 'auto') -> dict:
+                 pose: str = 'auto', lag_search: int = 0) -> dict:
     """pose: 손목 카메라 자세를 어디서 얻나. render = 기록한 camera_params, fk = 기록한 관절각의 URDF FK × 장착 자세,
     auto = urdf가 있고 둘이 POSE_TOL_MM보다 다르면 fk."""
     rec = dc.load_wrist(path)
@@ -99,7 +99,7 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
     if ep_path:
         with np.load(ep_path, allow_pickle=False) as z:
             if 't_sim' in z.files:
-                ep = {k: z[k] for k in ('t_sim', 'laser', 's')}
+                ep = {k: z[k] for k in ('t_sim', 'laser', 's') + (('q_meas',) if 'q_meas' in z.files else ())}
     tris = workpiece_triangles(cs.model, 0.0) if numpy_render else None
     no_tacks = str(rec.get('renderer', '')) == 'numpy'      # 합성 파일은 가접이 그려지지 않았다
     stereo_cfg = {**D405_STEREO, 'f_px': float(K[0, 0])} if stereo else None
@@ -120,6 +120,25 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
         s_look = cs.s_look_from_tool(T_tool)
         pts, pix = dc.depth_to_points(depth, K, T_cam, sp['min_z'], sp['max_z'], stride)
         res = cs.measure(pts, s_look, pix)
+        lag_used = 0
+        if lag_search > 0 and pose_used == 'fk' and ep is not None and 'q_meas' in ep and res['ok']:
+            # 진단: 렌더 영상이 몇 물리 스텝 전 자세를 보여 주는지 — 에피소드 기록의 앞 스텝 관절각으로도 재 보고
+            # 맞춘 면이 실제 면에 가장 잘 붙는(면 오차 최소) 스텝을 쓴다. 모재 정답을 쓰므로 진단용이다.
+            j = int(np.argmin(np.abs(ep['t_sim'] - float(rec['t'][i]))))
+            best = max(v[1] for v in cs.plane_error(res, s_arc).values())
+            for k in range(1, lag_search + 1):
+                if j - k < 0:
+                    break
+                Tk = _fk_cam(urdf, np.asarray(ep['q_meas'][j - k], dtype=float), np.asarray(rec['T_tcp_cam']))
+                Tk_tool = Tk @ Tct
+                sk = cs.s_look_from_tool(Tk_tool)
+                pk, pxk = dc.depth_to_points(depth, K, Tk, sp['min_z'], sp['max_z'], stride)
+                rk = cs.measure(pk, sk, pxk)
+                if not rk['ok']:
+                    continue
+                ek = max(v[1] for v in cs.plane_error(rk, s_arc).values())
+                if ek < best:
+                    best, lag_used, res, T_cam, T_tool, s_look = ek, k, rk, Tk, Tk_tool, sk
         comp = cs.model.section_fit(s_look, s_arc) if (cs.model.pipe or s_look <= 1.0) else np.full(5, np.nan)
         tack_true = float(cs.model.tack_height([s_look])[0])
         r_nt, c_nt = res['section'].copy(), comp.copy()
@@ -138,6 +157,7 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
             P = np.asarray(rec['proj'][i], dtype=float).reshape(4, 4)
             f['fx_ratio'] = float(abs(P[0, 0]) * float(sp['width']) / 2 / dc.intrinsics(sp)[0, 0])
         f['pose'] = pose_used
+        f['lag_steps'] = lag_used
         if fk_err is not None:
             f['fk_pos_err_mm'] = fk_err
         if ep is not None:
@@ -201,6 +221,9 @@ def summarize(files: list[dict]) -> dict:
             on = tk[:, 1] > 0
             s['tack_mm'] = {'true_nonzero': int(on.sum()), 'diff': _stats(tk[on, 0] - tk[on, 1]),
                             'false_detect': int(((tk[:, 0] > 0) & ~on).sum())}
+        lags = [x.get('lag_steps', 0) for x in ok]
+        if any(lags):
+            s['lag_steps'] = {int(k): int(sum(1 for v in lags if v == k)) for k in sorted(set(lags))}
         s['fail_reasons'] = {r: sum(x['reason'] == r for x in fr if not x['ok']) for r in {x['reason'] for x in fr if not x['ok']}}
         out[fam] = s
     return out
@@ -223,6 +246,8 @@ def table(summ: dict) -> str:
             lines.append(f'{fam}: 토치 좌우 어긋남 1 mm당 차이 ' + ', '.join(f'{c} {v:+.4f}' for c, v in sl.items()))
         if s.get('fail_reasons'):
             lines.append(f'{fam}: 실패 {s["fail_reasons"]}')
+        if s.get('lag_steps'):
+            lines.append(f'{fam}: 렌더가 보여 준 자세의 늦음 [물리 스텝: 장 수] {s["lag_steps"]}')
         if s.get('tack_mm', {}).get('true_nonzero'):
             td = s['tack_mm']['diff']
             lines.append(f'{fam}: 가접 위 {s["tack_mm"]["true_nonzero"]}장, 가접 높이 렌더 − 실제 평균 {td.get("mean", 0):+.3f} mm, '
@@ -307,6 +332,9 @@ def main(argv=None):
                     '1 mm 넘게 다르면 FK 자세로 단면을 잰다 (pinocchio)')
     ap.add_argument('--pose', choices=('auto', 'render', 'fk'), default='auto',
                     help='손목 카메라 자세: auto(기본, 위 규칙) / render(camera_params 기록) / fk(관절 FK)')
+    ap.add_argument('--lag-search', type=int, default=0,
+                    help='진단: 렌더 영상이 최대 몇 물리 스텝 전 자세인지 찾음 (에피소드의 q_meas, --follower-urdf 필요). '
+                    '장마다 면 오차가 가장 작은 스텝의 자세로 잰다')
     ap.add_argument('--out', help='결과 JSON (기본 <depth>/compare.json)')
     ap.add_argument('--synthetic', nargs='+', metavar='SCENARIO', help='Isaac 없이 합성 기록을 <depth>에 만든 뒤 비교')
     args = ap.parse_args(argv)
@@ -334,7 +362,7 @@ def main(argv=None):
     res = []
     for p in files:
         r = compare_file(p, ep_dirs, rng, args.noise_mm, args.stereo, args.dropout, args.numpy_render,
-                         args.follower_urdf, args.stride, args.pose)
+                         args.follower_urdf, args.stride, args.pose, args.lag_search)
         n_ok = sum(f['ok'] for f in r['frames'])
         print(f'{r["file"]}: {r["family"]} {n_ok}/{len(r["frames"])}장 측정' + (f', 기록 {r["episode"]}' if r['episode'] else ''))
         res.append(r)
