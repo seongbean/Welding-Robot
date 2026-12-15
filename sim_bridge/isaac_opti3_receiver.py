@@ -65,11 +65,21 @@ ap.add_argument('--wrist-roi', type=int, help='손목 depth 저장 영역 한 �
 ap.add_argument('--no-wrist-cam', action='store_true', help='손목 카메라 끄기')
 ap.add_argument('--no-fixed-cam', action='store_true', help='고정 카메라 끄기')
 ap.add_argument('--fixed-show-robot', action='store_true', help='고정 카메라를 찍을 때 로봇을 숨기지 않음')
+ap.add_argument('--depth-render-defaults', action='store_true',
+                help='depth를 찍어도 Isaac 기본 렌더 설정(DLSS, 비동기 렌더)과 예전 찍기 방식(world.render 반복)을 '
+                     '그대로 둠 (기본은 끄고 렌더 완료를 기다려 찍음)')
 args = ap.parse_args()
 
 from isaacsim import SimulationApp  # noqa: E402
 
-app = SimulationApp({'headless': args.headless})
+_app_cfg = {'headless': args.headless}
+if (args.depth_out or args.exp) and not args.depth_render_defaults:
+    # depth를 찍을 때: 렌더 영상이 찍는 순간의 자세를 보이게 한다. 기본값(DLSS 시간 누적 업스케일·비동기 렌더)에서는
+    # 손목 영상이 기록 관절각보다 0~15 물리 스텝 늦은 자세를 보였다 (20261204-depth-section 3단계)
+    _app_cfg['anti_aliasing'] = 0
+    _app_cfg['extra_args'] = ['--/app/asyncRendering=false', '--/app/asyncRenderingLowLatency=false',
+                              '--/exts/isaacsim.core.throttling/enable_async=false']
+app = SimulationApp(_app_cfg)
 
 import numpy as np  # noqa: E402
 from isaacsim.core.api import World  # noqa: E402
@@ -296,7 +306,7 @@ if args.depth_out or args.exp:
                    None if args.no_fixed_cam else dc.FIXED,
                    hide_paths=[MARKER_ROOT, WP_ROOT + '/seam_true', WP_ROOT + '/seam_est'],
                    robot_path=args.prim, fixed_hide_robot=not args.fixed_show_robot,
-                   log=lambda m: print(m, flush=True))
+                   sync=not args.depth_render_defaults, log=lambda m: print(m, flush=True))
     out_paths.record_stage(args.exp, 'depth_capture', depth_out=depth_dir, usd=args.usd)
     print(f'[receiver] depth 기록 → {depth_dir}')
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

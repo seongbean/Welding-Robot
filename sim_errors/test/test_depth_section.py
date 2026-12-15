@@ -121,6 +121,23 @@ def test_measure_rejects_wrong_face():
     assert not res['ok']
 
 
+def test_measure_rejects_face_with_few_points():
+    """한 면에 점이 몇 개뿐이면 (먼 쪽 개선 면이 거의 가려짐) 그 몇 점으로 맞춘 면이 크게 기울 수 있어 값을 내지 않는다.
+    Isaac pipe_hard에서 이런 장이 높이 +150 mm 같은 값을 냈다 (20261204-depth-section 3단계)."""
+    scn = _scenario('butt_v', 2)
+    m, sp, K, T_cam, T_tool, depth = _wrist_frame(scn, 0.5)
+    pts, pix = dc.depth_to_points(depth, K, T_cam, sp['min_z'], sp['max_z'])
+    cs = CloudSection(scn)
+    s_look = cs.s_look_from_tool(T_tool)
+    res = cs.measure(pts, s_look, pix)
+    assert res['ok']
+    P, lab = res['points'], res['labels']
+    gone = {tuple(x) for x in np.round(P[lab == 0][12:], 9)}       # 왼쪽 개선 면 점을 12개만 남기고 지움
+    keep = np.array([tuple(x) not in gone for x in np.round(pts, 9)])
+    res2 = cs.measure(pts[keep], s_look, pix[keep])
+    assert not res2['ok'] and res2['reason'] == 'face_missing' and res2['counts']['base'] == 12
+
+
 def test_cloud_section_with_noise():
     """D405급 깊이 노이즈(0.13 mm)와 구멍 5%에서도 좌우·높이 0.1 mm, 작업각 0.1° 안."""
     scn = _scenario('fillet_t', 2)

@@ -61,7 +61,10 @@ python sim_bridge\leader_to_sim.py --mock --follower-urdf C:\workspace\indy-ros2
 카메라(`assets/isaac/opti3_welding_scene/depth_cameras.usda`, 세션 층에 얹음)로 렌더 depth를 기록한다(`depth_capture.py`).
 손목 카메라는 용접 중 `--depth-period`(기본 0.5초)마다, 고정 카메라는 에피소드마다 한 번(로봇을 숨기고) 찍는다. 찍는 스텝에서만
 렌더하므로 `--headless --lockstep`과 같이 쓸 수 있고, 보내는 쪽(`run_batch.py`, `expert_to_sim.py`, `policy_to_sim.py`)은 그대로다.
-찍을 때 목표 마커와 이음매 선(빨강·파랑)은 잠깐 숨긴다. 비교는 [sim_errors/README.md](../sim_errors/README.md) "렌더 depth 단면 비교".
+찍을 때 목표 마커와 이음매 선(빨강·파랑)은 잠깐 숨긴다.
+찍기는 렌더가 끝날 때까지 기다린다(`rep.orchestrator.step(wait_for_render=True)`, 물리 진행 없음). depth를 기록할 때는
+DLSS(시간 누적 업스케일)와 비동기 렌더를 끄고 띄운다: 기본값에서는 손목 영상이 기록 관절각보다 0~15 물리 스텝 늦은 자세를 보였다
+(20261204-depth-section). 예전 방식으로 돌리려면 `--depth-render-defaults`. 비교는 [sim_errors/README.md](../sim_errors/README.md) "렌더 depth 단면 비교".
 `--exp`/`--depth-out`이면 기본 장면에 카메라 층이 붙어 Stage 창에서 카메라가 보인다(그래서 `--usd`는 주지 않아도 된다). 카메라만 보려면 Isaac에서 `posco_torch_depth.usda`를 File > Open.
 
 ## 5. 학습 정책으로 몰기 (Isaac 정책 실행기)

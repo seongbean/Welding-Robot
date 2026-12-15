@@ -30,6 +30,8 @@ MM = 1e-3
 
 
 MAX_TILT_DEG = 20.0     # 맞춘 면이 명목 면에서 이보다 더 돌아가면 실패
+MIN_FACE_POINTS = 20    # 두 주 면(모재·웹 또는 두 개선 면)에 이보다 적은 점이 붙으면 실패 (몇 점으로 맞춘 면은 크게 기울 수 있음)
+MAX_ROOT_OFF = 15e-3    # 두 면이 만나는 뿌리선이 추정 이음매에서 이보다 멀면 실패 [m] (거의 나란한 두 면의 교선)
 
 
 def _plane_dist(P, plane) -> np.ndarray:
@@ -158,7 +160,7 @@ class CloudSection:
                 off = np.abs(across_y) - a_top
                 label[sel & ((off < 0.5 * MM) | (off > self.across + 1 * MM))] = -1
         counts = {n: int((label == i).sum()) for i, n in enumerate(names)}
-        if counts['base'] < 6 or counts['web'] < 6:
+        if counts['base'] < MIN_FACE_POINTS or counts['web'] < MIN_FACE_POINTS:
             return {**fail, 'reason': 'face_missing', 'counts': counts, 'n_patch': int(len(P))}
         planes = [fit_plane(P[label == i]) if (label == i).sum() >= 6 else planes[i] for i in range(len(planes))]
         planes = [(c, n if n @ pn[1] > 0 else -n) for (c, n), pn in zip(planes, planes_nom)]
@@ -167,6 +169,10 @@ class CloudSection:
         if max(tilt[:2]) > MAX_TILT_DEG:
             return {**fail, 'reason': 'bad_fit', 'counts': counts, 'tilt_deg': tilt, 'n_patch': int(len(P))}
         root, d, z = self._root(planes[0], planes[1], p_e, R_e)
+        off = float(np.linalg.norm((root - p_e) @ R_e[:, 1:]))
+        if not np.isfinite(off) or off > MAX_ROOT_OFF:
+            return {**fail, 'reason': 'bad_fit', 'counts': counts, 'tilt_deg': tilt, 'root_off_mm': off / MM,
+                    'n_patch': int(len(P))}
         y_ax = np.cross(z, d)
         rms = {n: float(np.sqrt(np.mean(_plane_dist(P[label == i], planes[i]) ** 2))) if counts[n] else float('nan')
                for i, n in enumerate(names)}
