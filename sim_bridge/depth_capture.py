@@ -26,6 +26,7 @@ CAMERA_LAYER = os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'dep
 
 
 MAX_ERRORS = 3          # 카메라마다 이만큼 연달아 실패하면 그 카메라를 끈다
+IDLE_STEPS = 50         # 이만큼 물리 스텝 동안 패킷이 없으면 보내는 쪽이 멈춘 것으로 봄
 SAVE_EVERY = 20         # 손목 장을 이만큼 찍을 때마다 파일을 다시 씀
 RETRY_RENDERS = 5       # depth가 아직 비어 있을 때 더 렌더하는 횟수
 
@@ -91,6 +92,7 @@ class DepthRig:
         self.wrist_buf: dict[str, list] = {}
         self.azimuth = None
         self.steps_in_ep = 0
+        self.last_packet_step = 0
         self.fixed_done = False
         self.last_wrist_t = -1e9
         self.phase = ''
@@ -133,6 +135,7 @@ class DepthRig:
             self.steps_in_ep = 0
             self.fixed_done = False
             self.last_wrist_t = -1e9
+        self.last_packet_step = self.steps_in_ep
         phase = str(scene.get('phase', ''))
         if self.phase == 'weld' and phase != 'weld':
             self._write_wrist()          # 용접이 끝나면 바로 파일로 (다음 에피소드·종료를 기다리지 않음)
@@ -165,14 +168,20 @@ class DepthRig:
 
     def _wrist_due(self, t: float) -> bool:
         s = self.specs['wrist']
-        return (s is not None and self.azimuth is not None and self.phase == 'weld'
+        return (s is not None and self.azimuth is not None and self.phase == 'weld' and not self._sender_idle()
                 and t - self.last_wrist_t >= float(s['period']) - 1e-9)
+
+    def _sender_idle(self) -> bool:
+        """보내는 쪽이 멈췄나 (에피소드가 끝나 패킷이 안 옴). 마지막 패킷이 weld여도 그 뒤로는 찍지 않는다."""
+        return self.steps_in_ep - self.last_packet_step > IDLE_STEPS
 
     def after_step(self, world, seq: int, t: float, q: np.ndarray) -> None:
         """물리 스텝 뒤: 찍을 때가 되면 찍는다 (world.step(render=True) 뒤에 부름)."""
         if self.key is None:
             return
         self.steps_in_ep += 1
+        if self.steps_in_ep - self.last_packet_step == IDLE_STEPS + 1:
+            self._write_wrist()          # 보내는 쪽이 멈추면 바로 파일로
         for name, due, cap in (('fixed', self._fixed_due(), self._capture_fixed),
                                ('wrist', self._wrist_due(t), self._capture_wrist)):
             if not due:

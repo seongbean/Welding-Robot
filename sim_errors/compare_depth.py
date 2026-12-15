@@ -52,17 +52,41 @@ def find_episode(ep_dirs: list[str], stem: str) -> str | None:
     return None
 
 
+_KIN = {}
+
+
 def _fk_cam(urdf: str, q: np.ndarray, T_tcp_cam: np.ndarray) -> np.ndarray:
-    REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    sys.path.insert(0, os.path.join(REPO, 'weld_teleop'))
-    from weld_teleop.kinematics import ChainKinematics
-    kin = ChainKinematics(urdf, [f'joint{i}' for i in range(6)], 'tcp', None)
-    return kin.fk(q).homogeneous @ T_tcp_cam
+    if urdf not in _KIN:
+        REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sys.path.insert(0, os.path.join(REPO, 'weld_teleop'))
+        from weld_teleop.kinematics import ChainKinematics
+        _KIN[urdf] = ChainKinematics(urdf, [f'joint{i}' for i in range(6)], 'tcp', None)
+    return _KIN[urdf].fk(q).homogeneous @ T_tcp_cam
+
+
+POSE_TOL_MM = 1.0     # 렌더 기록 자세와 FK가 이보다 다르면 (auto) FK 자세를 쓴다
+
+
+def stale_render_pose(rec: dict) -> bool:
+    """손목 기록의 렌더 자세(camera_params)가 모든 장에서 같은데 관절은 움직였으면 True.
+    Isaac에서 물리로 움직인 링크 자세가 USD에 다시 쓰이지 않아 camera_params가 첫 자세에 멈춰 있는 경우."""
+    T, q = np.asarray(rec['T_base_cam']), rec.get('q')
+    if q is None or len(T) < 2:
+        return False
+    still = np.max(np.linalg.norm(T[:, :3, 3] - T[0, :3, 3], axis=1)) < 1e-6
+    return bool(still and np.max(np.abs(np.asarray(q) - np.asarray(q)[0])) > 1e-3)
 
 
 def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_mm: float = 0.0, stereo: bool = False,
-                 dropout: float = 0.0, numpy_render: bool = False, urdf: str | None = None, stride: int = 1) -> dict:
+                 dropout: float = 0.0, numpy_render: bool = False, urdf: str | None = None, stride: int = 1,
+                 pose: str = 'auto') -> dict:
+    """pose: 손목 카메라 자세를 어디서 얻나. render = 기록한 camera_params, fk = 기록한 관절각의 URDF FK × 장착 자세,
+    auto = urdf가 있고 둘이 POSE_TOL_MM보다 다르면 fk."""
     rec = dc.load_wrist(path)
+    stale = stale_render_pose(rec)
+    if stale and not (urdf and 'q' in rec):
+        print(f'경고 {os.path.basename(path)}: 렌더 카메라 자세가 모든 장에서 같습니다 (camera_params가 첫 자세에 멈춤). '
+              f'--follower-urdf를 주면 관절 FK 자세로 비교합니다.')
     scn = rec['scenario']
     cs = CloudSection(scn)
     sp = rec['spec']
@@ -84,7 +108,13 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
         depth = rec['depth'][i]
         if noise_mm > 0 or stereo or dropout > 0:
             depth = dc.depth_noise(depth, rng, noise_mm * MM, dropout, stereo_cfg)
-        T_cam = np.asarray(rec['T_base_cam'][i], dtype=float)
+        T_render = np.asarray(rec['T_base_cam'][i], dtype=float)
+        T_cam, pose_used, fk_err = T_render, 'render', None
+        if urdf and 'q' in rec:
+            Tfk = _fk_cam(urdf, np.asarray(rec['q'][i], dtype=float), np.asarray(rec['T_tcp_cam']))
+            fk_err = float(np.linalg.norm(Tfk[:3, 3] - T_render[:3, 3]) / MM)
+            if pose == 'fk' or (pose == 'auto' and fk_err > POSE_TOL_MM):
+                T_cam, pose_used = Tfk, 'fk'
         s_arc = float(rec['s_arc'][i])
         T_tool = T_cam @ Tct
         s_look = cs.s_look_from_tool(T_tool)
@@ -107,9 +137,9 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
         if 'proj' in rec:
             P = np.asarray(rec['proj'][i], dtype=float).reshape(4, 4)
             f['fx_ratio'] = float(abs(P[0, 0]) * float(sp['width']) / 2 / dc.intrinsics(sp)[0, 0])
-        if urdf and 'q' in rec:
-            Tfk = _fk_cam(urdf, np.asarray(rec['q'][i], dtype=float), np.asarray(rec['T_tcp_cam']))
-            f['fk_pos_err_mm'] = float(np.linalg.norm(Tfk[:3, 3] - T_cam[:3, 3]) / MM)
+        f['pose'] = pose_used
+        if fk_err is not None:
+            f['fk_pos_err_mm'] = fk_err
         if ep is not None:
             j = int(np.argmin(np.abs(ep['t_sim'] - f['t'])))
             f['recorded'] = (np.asarray(ep['laser'][j], dtype=float) / UNIT).tolist()
@@ -129,7 +159,7 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
         frames.append(f)
     return {'file': os.path.basename(path), 'episode': os.path.basename(ep_path) if ep_path else None,
             'family': scn['geometry'].get('joint', 'fillet_t'), 'azimuth_deg': float(np.degrees(rec['azimuth'])),
-            'frames': frames}
+            'render_pose_stale': stale, 'frames': frames}
 
 
 def _stats(v: np.ndarray) -> dict:
@@ -273,7 +303,10 @@ def main(argv=None):
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--stride', type=int, default=1, help='픽셀 건너뛰기 (속도)')
     ap.add_argument('--numpy-render', action='store_true', help='같은 자세로 numpy 광선 추적 depth도 비교')
-    ap.add_argument('--follower-urdf', help='주면 관절 FK로 구한 카메라 위치와 렌더 카메라 위치 차이도 봄 (pinocchio)')
+    ap.add_argument('--follower-urdf', help='opti3 URDF. 주면 관절 FK로 구한 카메라 자세와 렌더 기록 자세를 비교하고, '
+                    '1 mm 넘게 다르면 FK 자세로 단면을 잰다 (pinocchio)')
+    ap.add_argument('--pose', choices=('auto', 'render', 'fk'), default='auto',
+                    help='손목 카메라 자세: auto(기본, 위 규칙) / render(camera_params 기록) / fk(관절 FK)')
     ap.add_argument('--out', help='결과 JSON (기본 <depth>/compare.json)')
     ap.add_argument('--synthetic', nargs='+', metavar='SCENARIO', help='Isaac 없이 합성 기록을 <depth>에 만든 뒤 비교')
     args = ap.parse_args(argv)
@@ -301,7 +334,7 @@ def main(argv=None):
     res = []
     for p in files:
         r = compare_file(p, ep_dirs, rng, args.noise_mm, args.stereo, args.dropout, args.numpy_render,
-                         args.follower_urdf, args.stride)
+                         args.follower_urdf, args.stride, args.pose)
         n_ok = sum(f['ok'] for f in r['frames'])
         print(f'{r["file"]}: {r["family"]} {n_ok}/{len(r["frames"])}장 측정' + (f', 기록 {r["episode"]}' if r['episode'] else ''))
         res.append(r)
