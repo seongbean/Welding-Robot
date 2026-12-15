@@ -124,6 +124,7 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
         if lag_search > 0 and pose_used == 'fk' and ep is not None and 'q_meas' in ep and res['ok']:
             # 진단: 렌더 영상이 몇 물리 스텝 전 자세를 보여 주는지 — 에피소드 기록의 앞 스텝 관절각으로도 재 보고
             # 맞춘 면이 실제 면에 가장 잘 붙는(면 오차 최소) 스텝을 쓴다. 모재 정답을 쓰므로 진단용이다.
+            # 앞 스텝일수록 면 오차가 10% 넘게 작아야 바꾼다.
             j = int(np.argmin(np.abs(ep['t_sim'] - float(rec['t'][i]))))
             best = max(v[1] for v in cs.plane_error(res, s_arc).values())
             for k in range(1, lag_search + 1):
@@ -137,7 +138,7 @@ def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_
                 if not rk['ok']:
                     continue
                 ek = max(v[1] for v in cs.plane_error(rk, s_arc).values())
-                if ek < best:
+                if ek < 0.9 * best:      # 10% 넘게 나아질 때만 (같은 자세에서 잡음으로 고르지 않게)
                     best, lag_used, res, T_cam, T_tool, s_look = ek, k, rk, Tk, Tk_tool, sk
         comp = cs.model.section_fit(s_look, s_arc) if (cs.model.pipe or s_look <= 1.0) else np.full(5, np.nan)
         tack_true = float(cs.model.tack_height([s_look])[0])
@@ -319,7 +320,8 @@ def main(argv=None):
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('depth', nargs='?', help='depth 기록 폴더 (wrist/ 를 담은 것) 또는 손목 .npz 파일')
+    ap.add_argument('depth', nargs='?', help='depth 기록 폴더 (wrist/ 를 담은 것) 또는 손목 .npz 파일 '
+                    '(* 패턴 가능, 예: <depth>/wrist/*mixed_0003_r*.npz)')
     ap.add_argument('--exp', help='실험 ID: depth = outputs/experiments/<ID>/depth, 에피소드 = 그 실험의 episodes_isaac/')
     ap.add_argument('--episodes', action='append', help='에피소드 기록 폴더 (여러 번 줄 수 있음, 하위 폴더까지 찾음)')
     ap.add_argument('--noise-mm', type=float, default=0.0, help='픽셀마다 깊이 노이즈 표준편차 [mm] (기본 0 = 이상적)')
@@ -353,7 +355,10 @@ def main(argv=None):
             scns += sorted(glob.glob(os.path.join(p, '*.json'))) if os.path.isdir(p) else [p]
         synthetic(scns, depth)
         ep_dirs.append(os.path.join(depth, 'episodes'))
-    files = [depth] if depth.endswith('.npz') else sorted(glob.glob(os.path.join(depth, 'wrist', '*.npz')))
+    if glob.has_magic(depth):          # Windows cmd는 *를 펴 주지 않으므로 여기서 편다
+        files = sorted(glob.glob(depth))
+    else:
+        files = [depth] if depth.endswith('.npz') else sorted(glob.glob(os.path.join(depth, 'wrist', '*.npz')))
     if not files:
         sys.exit(f'손목 카메라 기록이 없습니다: {depth}/wrist/*.npz')
     paths.record_stage(args.exp, 'compare_depth', depth=depth, noise_mm=args.noise_mm, stereo=args.stereo,
