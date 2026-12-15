@@ -90,10 +90,21 @@ def addr(s: str) -> tuple[str, int]:
 JOINTS = args.joints.split(',')
 Q0 = np.array([float(x) for x in args.initial_q.split(',')])
 
+# 상대 경로로 열면 장면 안의 상대 참조(하위 층 ./posco_torch.usd 등)를 Kit이 못 풀 수 있어 절대 경로로 연다
+args.usd = os.path.abspath(args.usd)
 if not os.path.isfile(args.usd):
     sys.exit(f'장면 파일이 없습니다: {args.usd}')
 if not open_stage(args.usd):
     sys.exit(f'장면 열기 실패: {args.usd}')
+_prim = omni.usd.get_context().get_stage().GetPrimAtPath(args.prim)
+if not (_prim.IsValid() and _prim.IsDefined()):
+    _st = omni.usd.get_context().get_stage()
+    _layers = [lay.identifier for lay in _st.GetLayerStack(includeSessionLayers=False)]
+    _subs = [(lay.identifier, sp) for lay in _st.GetLayerStack(includeSessionLayers=False) for sp in lay.subLayerPaths]
+    sys.exit(f'{args.prim} 프림이 장면에 정의돼 있지 않습니다 (--usd {args.usd}).\n'
+             f'  열린 층: {_layers}\n  하위 층 경로: {_subs}\n'
+             f'  하위 층이 열린 층 목록에 없으면 그 파일을 못 찾은 것입니다. 장면 폴더 구조를 바꾸지 말고, '
+             f'--usd 없이(기본 posco_torch.usd) 실행해도 --exp/--depth-out이면 카메라 층이 붙습니다.')
 PHYS_DT = 1.0 / args.physics_hz
 world = World(stage_units_in_meters=1.0, physics_dt=PHYS_DT, rendering_dt=PHYS_DT)
 robot = world.scene.add(SingleArticulation(prim_path=args.prim, name='indy'))
