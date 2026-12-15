@@ -26,6 +26,7 @@ CAMERA_LAYER = os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'dep
 
 
 MAX_ERRORS = 3          # 카메라마다 이만큼 연달아 실패하면 그 카메라를 끈다
+SAVE_EVERY = 20         # 손목 장을 이만큼 찍을 때마다 파일을 다시 씀
 RETRY_RENDERS = 5       # depth가 아직 비어 있을 때 더 렌더하는 횟수
 
 
@@ -132,7 +133,10 @@ class DepthRig:
             self.steps_in_ep = 0
             self.fixed_done = False
             self.last_wrist_t = -1e9
-        self.phase = str(scene.get('phase', ''))
+        phase = str(scene.get('phase', ''))
+        if self.phase == 'weld' and phase != 'weld':
+            self._write_wrist()          # 용접이 끝나면 바로 파일로 (다음 에피소드·종료를 기다리지 않음)
+        self.phase = phase
         self.s_arc = float(scene.get('s_arc', 0.0))
         self.scn = workpiece.model.scn
         self.T_place = workpiece.model.T_place
@@ -245,12 +249,19 @@ class DepthRig:
                      ('q', np.asarray(q, dtype=float)), ('seq', seq), ('t', t), ('s_arc', self.s_arc),
                      ('view', view), ('proj', proj)):
             b.setdefault(k, []).append(v)
+        if len(b['t']) % SAVE_EVERY == 0:   # 중간에도 파일로 (receiver를 그냥 닫아도 남게)
+            self._write_wrist()
 
     def _stem(self) -> str:
         return f'{os.path.splitext(os.path.basename(self.key[0]))[0]}_r{self.key[1]}'
 
     def flush(self) -> None:
-        """지금 에피소드의 손목 기록을 파일로 (에피소드가 바뀔 때와 끝낼 때)."""
+        """지금 에피소드의 손목 기록을 파일로 쓰고 비움 (에피소드가 바뀔 때와 끝낼 때)."""
+        self._write_wrist()
+        self.wrist_buf = {}
+
+    def _write_wrist(self) -> None:
+        """지금까지 찍은 손목 장 전부를 파일 하나로 (같은 에피소드면 덮어씀)."""
         if self.key is None or not self.wrist_buf.get('t'):
             return
         s = self.spec0['wrist']
@@ -259,9 +270,7 @@ class DepthRig:
         frames = {k: np.array(v) for k, v in self.wrist_buf.items()}
         dc.save_wrist(path, frames, dc.crop_K(dc.intrinsics(s), u0, v0), self.T_tcp_cam, self.azimuth, self.scn, s,
                       reset_id=str(self.key[1]), T_world_base=self.T_wb)
-        self.n_saved['wrist'] += 1
         self.log(f'[depth] 손목 카메라 {len(frames["t"])}장 → {path}')
-        self.wrist_buf = {}
 
 
 def scene_matrix(stage, path: str) -> np.ndarray:

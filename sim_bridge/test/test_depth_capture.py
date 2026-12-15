@@ -88,6 +88,10 @@ def test_rig_conventions_and_files(tmp_path, monkeypatch):
     for k in range(40):
         rig.on_packet({'scene': {'phase': 'weld', 's_arc': 0.01 * k}, 'reset_id': 7, 'target': target}, workpiece)
         rig.after_step(world, k + 1, (k + 1) / 60.0, np.zeros(6))
+    assert not (tmp_path / 'wrist' / 't_0001_r7.npz').exists()
+    # 용접이 끝난 패킷이 오면 receiver를 닫기 전에 바로 파일로
+    rig.on_packet({'scene': {'phase': 'done', 's_arc': 0.4}, 'reset_id': 7, 'target': target}, workpiece)
+    assert len(dc.load_wrist(str(tmp_path / 'wrist' / 't_0001_r7.npz'))['t']) == 2
     rig.flush()
     # 숨겼던 프림은 세션 층 값만 지워 원래 상태로 돌아감 (그사이 루트 층에서 보이게 바꾼 것도 살아 있음)
     assert UsdGeom.Imageable(stage.GetPrimAtPath('/World/indy')).ComputeVisibility() == UsdGeom.Tokens.inherited
