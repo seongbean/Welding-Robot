@@ -62,7 +62,7 @@ python sim_bridge\leader_to_sim.py --mock --follower-urdf C:\workspace\indy-ros2
 손목 카메라는 용접 중 `--depth-period`(기본 0.5초)마다, 고정 카메라는 에피소드마다 한 번(로봇을 숨기고) 찍는다. 찍는 스텝에서만
 렌더하므로 `--headless --lockstep`과 같이 쓸 수 있고, 보내는 쪽(`run_batch.py`, `expert_to_sim.py`, `policy_to_sim.py`)은 그대로다.
 찍을 때 목표 마커와 이음매 선(빨강·파랑)은 잠깐 숨긴다. 비교는 [sim_errors/README.md](../sim_errors/README.md) "렌더 depth 단면 비교".
-GUI에서 카메라 위치를 보려면 `--usd assets\isaac\opti3_welding_scene\posco_torch_depth.usda`로 열거나 그 파일을 File > Open.
+`--exp`/`--depth-out`이면 기본 장면에 카메라 층이 붙어 Stage 창에서 카메라가 보인다(그래서 `--usd`는 주지 않아도 된다). 카메라만 보려면 Isaac에서 `posco_torch_depth.usda`를 File > Open.
 
 ## 5. 학습 정책으로 몰기 (Isaac 정책 실행기)
 
