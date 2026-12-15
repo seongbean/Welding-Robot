@@ -395,8 +395,19 @@ try:
                                     'reset_id': reset_id}).encode(), reply)
 except KeyboardInterrupt:
     pass
+except BaseException:
+    # app.close()가 프로세스를 끝내 버려 파이썬 오류 내용이 안 보이므로 먼저 출력한다
+    import traceback
+    traceback.print_exc()
+    sys.stderr.flush()
+    sys.stdout.flush()
+    raise
 finally:
     if rig is not None:
-        rig.flush()
+        try:
+            rig.flush()
+        except Exception:
+            import traceback
+            traceback.print_exc()
     sock.close()
     app.close()
