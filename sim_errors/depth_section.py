@@ -31,6 +31,7 @@ MM = 1e-3
 
 MAX_TILT_DEG = 20.0     # 맞춘 면이 명목 면에서 이보다 더 돌아가면 실패
 MIN_FACE_POINTS = 20    # 두 주 면(모재·웹 또는 두 개선 면)에 이보다 적은 점이 붙으면 실패 (몇 점으로 맞춘 면은 크게 기울 수 있음)
+MAX_SECTION = 15e-3     # 좌우·높이·틈새가 이보다 크면 실패 [m] (토치·모재 오차 범위는 몇 mm)
 MAX_ROOT_OFF = 15e-3    # 두 면이 만나는 뿌리선이 추정 이음매에서 이보다 멀면 실패 [m] (거의 나란한 두 면의 교선)
 
 
@@ -223,6 +224,10 @@ class CloudSection:
             if len(hh) >= 5:
                 tack = max(0.0, float(np.percentile(hh, 95)))
         sec[1] += tack
+        if not np.all(np.isfinite(sec[:3])) or max(abs(sec[0]), abs(sec[1]), sec[2]) > MAX_SECTION:
+            # 면 두 개는 그럴듯해도 단면 값이 터무니없음 (pipe_hard에서 높이 +25 mm, 5단계)
+            return {**fail, 'reason': 'bad_fit', 'counts': counts, 'section_mm': (np.asarray(sec) / MM).tolist(),
+                    'n_patch': int(len(P))}
         return {'section': sec, 'ok': True, 's_look': s_look, 'counts': counts, 'rms': rms, 'gap': gap_meas,
                 'tack': tack, 'thr': thr_final, 'n_patch': int(len(P)), 'planes': planes,
                 'root': root, 'labels': label, 'points': P}
