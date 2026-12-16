@@ -24,7 +24,7 @@ residual_frames로 잔차 학습 프레임을 만든다.
 - 사람 보정 설정(--pos-scale 등)은 shared_to_sim.py와 같은 기본값 (축척 0.1·0.25, 한도 ±5 mm·±10°, 초당 20 mm·30°).
 - 출력 (--out, 기본: --exp면 <실험>/runs/<--run>/shared_kin, 아니면 outputs/scratch/shared_kin/<--run>):
   <시나리오>.npz (끝까지 못 가면 .failed.npz), 오차 요약 eval_shared.json (명령 오차 = 운동학 평가와 같은 정의),
-  개입 요약 interventions.json. --run 기본값은 --base-tag 또는 정책 폴더 이름. 이미 있는 기록은 건너뛴다 (--overwrite).
+  개입 요약 interventions.json (기록별 요약 행 캐시 eval_rows.json). --run 기본값은 --base-tag 또는 정책 폴더 이름. 이미 있는 기록은 건너뛴다 (--overwrite).
 - --residual residual.pt: 학습한 잔차 모델(learning/train_residual.py)을 기본 정책 위에 켠다 (실행기
   learning/residual_policy.py, 게이트·퍼짐 축소 포함, --no-gate·--no-spread로 끔). 요약에 잔차 헛보정·해로운 보정
   비율(residual_stats)과 추론 시간이 더해진다.
@@ -79,7 +79,8 @@ def name_seed(name: str, seed: int = 0) -> int:
 
 
 def run_episode(policy, scn: dict, human_cfg: dict, operator='standard', sensor_seed: int = 0,
-                op_seed: int = 0, residual=None, dt: float = 0.01) -> tuple[Recorder, str, dict]:
+                op_seed: int = 0, residual=None, dt: float = 0.01, residual_off_s: float = 3.0
+                ) -> tuple[Recorder, str, dict]:
     """운동학 공유 제어 한 에피소드. operator: 성격 이름(make_style), OperatorStyle, 또는 'none'.
     반환: (기록, 'done' 또는 'timeout', 작업자 설정)."""
     model = PartErrorModel(scn)
@@ -91,7 +92,8 @@ def run_episode(policy, scn: dict, human_cfg: dict, operator='standard', sensor_
         rng = np.random.default_rng(op_seed)
         style = operator if isinstance(operator, OperatorStyle) else make_style(operator, rng)
         op = VirtualOperator(style, human, rng)
-    drv = SharedDriver(policy, model, expert, human, op, residual=residual, sensor_seed=sensor_seed)
+    drv = SharedDriver(policy, model, expert, human, op, residual=residual, sensor_seed=sensor_seed,
+                       residual_off_s=residual_off_s)
     rec = Recorder()
     T_meas = expert.start_pose()
     r = {'done': False}
@@ -162,7 +164,7 @@ def _job(job: dict) -> dict:
     scn = job['scn']
     t0 = time.time()
     rec, result, op_cfg = run_episode(_WORKER[path], scn, job['human'], job['operator'], job['sensor_seed'],
-                                      job['op_seed'], residual=res)
+                                      job['op_seed'], residual=res, residual_off_s=job.get('residual_off', 3.0))
     out = os.path.join(job['out'], job['name'] + ('.npz' if result == 'done' else '.failed.npz'))
     timing = None
     if res is not None:
@@ -170,7 +172,7 @@ def _job(job: dict) -> dict:
         timing = timing_summary(res.timings)
     rec.save(out, scn, result=result, runner='kinematic_shared', policy=path, policy_sha256=job['sha256'],
              policy_tag=job['tag'], residual=res_cfg, residual_sha256=job.get('residual_sha256'),
-             residual_timing=timing, sensor_seed=job['sensor_seed'], operator=op_cfg,
+             residual_timing=timing, residual_off_s=job.get('residual_off', 3.0), sensor_seed=job['sensor_seed'], operator=op_cfg,
              operator_spec=job['operator'], op_seed=job['op_seed'], human=job['human'],
              cam_bias=cam_bias(scn).tolist())
     rows = {k: np.array(v) for k, v in rec.rows.items()}
@@ -181,21 +183,42 @@ def _job(job: dict) -> dict:
     return row
 
 
-def build_report(out: str, policy: str | None = None) -> dict:
-    """out 폴더의 기록 → eval_shared.json (시편군별 오차·개입 요약), interventions.json."""
-    rows, failed = [], sorted(os.path.basename(p) for p in glob.glob(os.path.join(out, '*.failed.npz')))
-    for p in sorted(glob.glob(os.path.join(out, '*.npz'))):
-        if p.endswith('.failed.npz'):
-            continue
-        rec, scn, meta = load_episode(p)
-        if 'shared_c' not in rec:
-            continue
-        r = episode_row(rec, scn, os.path.basename(p))
-        r['operator'] = (meta.get('operator') or {}).get('name')
-        r['cam_bias'] = cam_bias(scn).tolist()
-        if (meta.get('residual_timing') or {}).get('n'):
-            r['res_p99_ms'] = meta['residual_timing']['p99_ms']
-        rows.append(r)
+def report_row(path: str) -> dict | None:
+    """기록 파일 하나 → 요약 행 (공유 제어 기록이 아니면 None)."""
+    rec, scn, meta = load_episode(path)
+    if 'shared_c' not in rec:
+        return None
+    r = episode_row(rec, scn, os.path.basename(path))
+    r['operator'] = (meta.get('operator') or {}).get('name')
+    r['cam_bias'] = cam_bias(scn).tolist()
+    if (meta.get('residual_timing') or {}).get('n'):
+        r['res_p99_ms'] = meta['residual_timing']['p99_ms']
+    return r
+
+
+def build_report(out: str, policy: str | None = None, jobs: int = 1) -> dict:
+    """out 폴더의 기록 → eval_shared.json (시편군별 오차·개입 요약), interventions.json.
+    기록마다 요약 행을 eval_rows.json에 (파일 시각과 함께) 남겨, 다시 부를 때 바뀐 기록만 계산한다 (jobs개 병렬)."""
+    failed = sorted(os.path.basename(p) for p in glob.glob(os.path.join(out, '*.failed.npz')))
+    files = sorted(p for p in glob.glob(os.path.join(out, '*.npz')) if not p.endswith('.failed.npz'))
+    cache_path = os.path.join(out, 'eval_rows.json')
+    cache = {}
+    if os.path.isfile(cache_path):
+        with open(cache_path, encoding='utf-8') as f:
+            cache = json.load(f)
+    todo = [p for p in files if (cache.get(os.path.basename(p)) or {}).get('mtime') != os.path.getmtime(p)]
+    if jobs > 1 and len(todo) > 1:
+        with ProcessPoolExecutor(jobs) as pool:
+            new = list(pool.map(report_row, todo))
+    else:
+        new = [report_row(p) for p in todo]
+    for p, r in zip(todo, new):
+        cache[os.path.basename(p)] = {'mtime': os.path.getmtime(p), 'row': r}
+    names = {os.path.basename(p) for p in files}
+    cache = {k: v for k, v in cache.items() if k in names}
+    with open(cache_path, 'w', encoding='utf-8') as f:
+        json.dump(cache, f, ensure_ascii=False)
+    rows = [cache[os.path.basename(p)]['row'] for p in files if cache[os.path.basename(p)]['row'] is not None]
     res = {'policy': policy, 'n': len(rows), 'failed_runs': failed, 'groups': {}, 'episodes': rows}
 
     def group(name: str, sel: list[dict]) -> None:
@@ -267,6 +290,8 @@ def main(argv=None):
     ap.add_argument('--residual', help='잔차 모델 residual.pt (learning/train_residual.py)')
     ap.add_argument('--no-gate', action='store_true', help='잔차 게이트를 쓰지 않음 (늘 켬)')
     ap.add_argument('--no-spread', action='store_true', help='Diffusion 퍼짐 축소를 쓰지 않음')
+    ap.add_argument('--residual-off', type=float, default=3.0,
+                    help='오프셋 초기화 버튼 뒤 잔차를 끄는 시간 [s] (기본 3, 0이면 초기화가 사람 오프셋만 지움)')
     ap.add_argument('--operator', default='standard',
                     help='가상 작업자 성격: standard | eager | lazy | random | mix:eager,lazy | none (개입 없음)')
     ap.add_argument('--seed', type=int, default=0, help='작업자 난수 시드 (시나리오 이름과 섞음)')
@@ -319,7 +344,7 @@ def main(argv=None):
                        limit=args.limit, cam_bias=args.cam_bias, operator=args.operator, seed=args.seed, human=human,
                        out=out, n=len(todo), pick=args.pick, cam_bias_random=args.cam_bias_random,
                        residual=args.residual, residual_sha256=res_sha, gate=not args.no_gate,
-                       spread=not args.no_spread)
+                       spread=not args.no_spread, residual_off_s=args.residual_off)
     jobs = []
     for name, scn in todo:
         if args.cam_bias is not None:
@@ -333,7 +358,7 @@ def main(argv=None):
         jobs.append({'policy': args.policy, 'sha256': digest, 'tag': tag, 'scn': scn, 'name': name, 'out': out,
                      'human': human, 'operator': args.operator, 'sensor_seed': name_seed(name),
                      'op_seed': name_seed(name, args.seed + 1), 'residual': args.residual, 'residual_sha256': res_sha,
-                     'gate': not args.no_gate, 'spread': not args.no_spread})
+                     'gate': not args.no_gate, 'spread': not args.no_spread, 'residual_off': args.residual_off})
     print(f'시나리오 {len(todo)}개 (나눔 {args.split}), 새로 돌릴 것 {len(jobs)}개, 작업자 {args.operator}, '
           f'카메라 보정 오차 {args.cam_bias or "시나리오 값"} → {os.path.abspath(out)}', flush=True)
     t0 = time.time()
@@ -348,7 +373,7 @@ def main(argv=None):
             r = _job(j)
             print(f'  [{k}/{len(jobs)}] {r["file"]} {r["result"]}, 클러치 {r["n_clutch"]}회, {r["seconds"]:.1f} s',
                   flush=True)
-    print_report(build_report(out, args.policy))
+    print_report(build_report(out, args.policy, args.jobs))
     print(f'요약: {os.path.join(os.path.abspath(out), "eval_shared.json")}, interventions.json')
     return 0
 

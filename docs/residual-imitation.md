@@ -213,9 +213,9 @@ flowchart TD
 
 1. **정답 고치기 (완료):** `residual_frames`가 정답을 기본 정책 위에 실제로 더한 보정(`shared_c`, 옛 기록은 `residual_c + human_c`)으로 내고 `residual_c`와 초기화 뒤 잔차 억제 구간(`residual_off`)도 돌려줍니다. 묶음 정답과 빈 칸 표시는 `chunk_labels`입니다.
 2. **가상 작업자와 시나리오 (완료):** `learning/virtual_operator.py`가 `human_input()`을 대신하고, `learning/shared_kinematic.py`가 Isaac 없이 base-v1 + 가상 작업자로 합성 개입 에피소드를 만듭니다([learning/README.md](../learning/README.md) "합성 개입 에피소드"). 기본 정책이 틀리는 첫 오차인 손목 카메라 외부 보정 오차는 시나리오 `sensors.cam_bias`(`make_scenarios --cam-bias`, 실행기 `--cam-bias`)입니다. 공유 제어 쪽 안전 층 중 모델과 상관없는 부분도 `SharedDriver`에 넣었습니다: 잔차 + 사람 합계 한도(4)와 변화율(5), 초기화 버튼 뒤 잔차 3초 끄기(6), 잔차 사건(에피소드 시작·초기화·진행도 건너뜀)마다 잔차 모델 `reset()`, 원시 출력·게이트·퍼짐·잘린 양 기록. 게이트와 퍼짐을 실제로 적용하는 부분(2, 3)은 4의 실행기에 둡니다.
-3. **학습:** `learning/train_residual.py`(새 파일)가 `--model mlp | chunk_mlp | act | diffusion`을 받습니다. ACT와 Diffusion은 저차원 입력에 맞춰 작게 직접 구현합니다. lerobot 구현은 영상 입력 중심이라 크기 조절과 CPU 속도가 불리합니다.
-4. **실행기:** `learning/residual_policy.py`(새 파일)가 묶음 이어 붙이기, 게이트, 안전 층을 맡고 `SharedDriver(residual=...)`에 그대로 들어갑니다. `shared_to_sim.py`와 운동학 평가에 `--residual <경로>` 옵션을 더합니다.
-5. **실험:** 운동학(클라우드 또는 사용자 PC) → Isaac(사용자 PC) → 실제 리더 순서로 진행하고, `--exp`로 산출물을 묶습니다.
+3. **학습 (완료):** `learning/train_residual.py`가 `--model mlp | chunk_mlp | act | diffusion`을 받습니다. 신경망은 `learning/residual_nets.py`에 저차원 입력에 맞춰 작게 직접 구현했습니다(lerobot 구현은 영상 입력 중심이라 크기 조절과 CPU 속도가 불리). 위 제안과 다른 점: ACT 폭은 128 대신 64(CPU 학습에서 단계당 0.3초 → 약 0.1초, `--width`로 바꿈), 입력 정규화는 학습에서 거의 안 변한 입력(표준편차 0.01 미만)을 나누지 않고 ±10으로 자릅니다(토치 근처 유효 표시가 시험에서 0이 되어 입력이 1000배로 튀던 문제).
+4. **실행기 (완료):** `learning/residual_policy.py`가 묶음 이어 붙이기(ACT·묶음 MLP는 temporal ensembling m = 0.1, Diffusion은 K = 8 샘플 중 직전 묶음과 가장 이어지는 것), 게이트(0.6/0.4, 1초 램프), Diffusion 퍼짐 축소(가정값: 좌우·높이 0.5\~1 mm, 각도 1\~2°에서 1 → 0)를 맡고 `SharedDriver(residual=...)`에 들어갑니다. `shared_to_sim.py`와 `shared_kinematic.py`에 `--residual <residual.pt>`를 더했습니다. Real-Time Chunking식 묶음 앞부분 채우기는 아직 없고, 묶음 경계 튐은 변화율 제한이 막습니다.
+5. **실험:** 운동학(클라우드 또는 사용자 PC) → Isaac(사용자 PC) → 실제 리더 순서로 진행하고, `--exp`로 산출물을 묶습니다. 운동학 비교는 `learning/residual_experiment.py` 한 명령이고, 첫 실험은 [20261217-residual-cam](experiments/20261217-residual-cam.md)입니다.
 6. **문서:** 채택이 정해지면 [아키텍처](architecture.md)의 잔차 모델 설명과 [설계 결정](design-decisions.md)을 "채택"으로 고칩니다.
 
 **정한 것:** 주 후보는 Diffusion(ACT는 비교 대상), 잔차 한도는 사람 보정과 같은 ±5 mm, ±10°.

@@ -26,6 +26,8 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   <시나리오>__<시각>.npz (끝나지 않거나 멈추면 .failed.npz). 필드는 learning/shared_control.py RECORD_FIELDS.
   meta에 정책 경로·sha256·고정 이름(learning/base_policies.json), 잔차 모델, 사람 보정 설정을 남긴다.
   끝나면 policy_to_sim과 같은 오차 요약(eval_isaac.json)과 개입 요약(interventions.json)을 낸다.
+- --residual residual.pt: 학습한 잔차 모델(learning/train_residual.py)을 기본 정책 위에 켠다 (실행기
+  learning/residual_policy.py, 게이트·퍼짐 축소 포함, --no-gate·--no-spread로 끔). meta에 잔차 설정·sha256·추론 시간.
 - --full-cycle: 규칙 상태기계로 전체 사이클을 돈다 (weld_cycle/). 로봇은 홈 자세에서 시작하고, s = 시작 트리거(접근 →
   점화 → 용접 → 크레이터 → 후퇴 → 홈), q = 작업 중지(아크 끄고 일시정지, 일시정지에서 s = 재개, q = 후퇴),
   x = 비상정지(하드 인터록, 에피소드 끝). 클러치·r은 용접 단계에서 그대로. 기본 출력은 <실험>/runs/<--run>/shared_cycle
@@ -52,6 +54,7 @@ for p in (REPO, PKG, HERE):
 from common import paths  # noqa: E402
 from learning.base_policy import identify  # noqa: E402
 from learning.features import load_episode  # noqa: E402
+from learning.residual_policy import timing_summary  # noqa: E402
 from learning.shared_control import HumanCorrection, SharedDriver, intervention_stats  # noqa: E402
 from policy_to_sim import HOME_Q, build_report, load_policy, print_report, select, sensor_seed  # noqa: E402
 from sim_errors.part_errors import save_scenario  # noqa: E402
@@ -246,6 +249,9 @@ def main(argv=None):
     ap.add_argument('--send', default='127.0.0.1:9870')
     ap.add_argument('--listen', default='127.0.0.1:9871')
     ap.add_argument('--max-time', type=float, default=900.0, help='에피소드 하나의 최대 실제 시간 [s]')
+    ap.add_argument('--residual', help='잔차 모델 residual.pt (learning/train_residual.py)')
+    ap.add_argument('--no-gate', action='store_true', help='잔차 게이트를 쓰지 않음 (늘 켬)')
+    ap.add_argument('--no-spread', action='store_true', help='Diffusion 퍼짐 축소를 쓰지 않음')
     ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     paths.add_exp_arg(ap)
@@ -275,12 +281,17 @@ def main(argv=None):
                        limit=args.limit, out=out, leader='mock' if args.mock else args.port, clutch=args.clutch,
                        human=human_cfg, follower_urdf=args.follower_urdf,
                        follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
-                       full_cycle=args.full_cycle, inject=args.inject)
+                       full_cycle=args.full_cycle, inject=args.inject, residual=args.residual,
+                       residual_sha256=paths.file_sha256(args.residual) if args.residual else None)
     if not todo:
         return 0
 
     from expert_to_sim import SimLink, build_stepper, run_episode
     policy = load_policy(args.policy)
+    residual = None
+    if args.residual:
+        from learning.residual_policy import ResidualPolicy
+        residual = ResidualPolicy(args.residual, gate=not args.no_gate, spread=not args.no_spread)
     stepper = build_stepper(args.follower_config, args.follower_urdf)
     link = SimLink(args.listen, args.send, stepper.kin.nq)
     keys = Keys()
@@ -325,6 +336,8 @@ def main(argv=None):
                 print(msg, **kw)
 
             t1 = time.time()
+            if residual is not None:
+                residual.timings.clear()
             cyc = {}
             if args.full_cycle:
                 keys.clear()
@@ -332,13 +345,13 @@ def main(argv=None):
                 def make_driver(m, e, seed=seed, human=human, cyc=cyc):
                     cyc['drv'] = make_cycle(
                         m, e, weld_factory=lambda m2, e2: SharedDriver(policy, m2, e2, human, human_input,
-                                                                      sensor_seed=seed),
+                                                                      residual=residual, sensor_seed=seed),
                         inputs=KeyInputs(keys), faults=FaultPlan.from_specs(args.inject))
                     return cyc['drv']
                 start = None
             else:
                 def make_driver(m, e, seed=seed, human=human):
-                    return SharedDriver(policy, m, e, human, human_input, sensor_seed=seed,
+                    return SharedDriver(policy, m, e, human, human_input, residual=residual, sensor_seed=seed,
                                         stop_requested=lambda: keys.take('q'))
                 start = wait_start
             rec, scn_out, result = run_episode(
@@ -354,7 +367,11 @@ def main(argv=None):
                 extra = ({'runner': 'isaac_shared_cycle', 'cycle': cyc['drv'].summary()} if 'drv' in cyc
                          else {'runner': 'isaac_shared'})
                 rec.save(path, scn_out, result=result, policy=args.policy,
-                         policy_sha256=digest, policy_tag=tag, residual=None, sensor_seed=seed,
+                         policy_sha256=digest, policy_tag=tag,
+                         residual=residual.config() if residual is not None else None,
+                         residual_sha256=paths.file_sha256(args.residual) if args.residual else None,
+                         residual_timing=timing_summary(residual.timings) if residual is not None else None,
+                         sensor_seed=seed,
                          leader='mock' if args.mock else args.port, clutch_source=args.clutch, human=human_cfg,
                          **extra)
                 st = intervention_stats(rec.arrays())

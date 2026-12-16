@@ -23,7 +23,8 @@ docs/residual-imitation.md "평가 계획"과 Claude Doc "잔차 모델이 학�
      관측을 바꾸지 않아 작업자 없는 닫힌 루프와 같다 (test_residual.py가 확인). 모든 모델·크기·시드에 한다.
      → runs/<run>/replay_test_A.json, replay_test_B.json
    - 시험 A 작업자 있음: 잔차를 켜고 가상 작업자가 다시 개입하는 닫힌 루프 (--op-sizes × --op-seeds만, 오래 걸림)
-     → runs/<run>/test_A_op/ (기록, eval_shared.json)
+     → runs/<run>/test_A_op/ (기록, eval_shared.json). --op-residual-off 3,0이면 초기화 버튼 뒤 잔차를 끄지 않는
+     변형도 돈다 (→ test_A_op_off0/).
 4. report: <실험>/report.md, <실험>/residual_summary.json. 오차는 명령 기준 RMS (운동학이라 측정과 같음).
    채택 판단 (docs/residual-imitation.md "채택 기준"): --judge-sizes 크기에서 R2~R4가 R1보다
    (가) 높이·작업각 남은 오차 평균 10% 이상 감소 또는 (나) 작업자 쥔 시간 20% 이상 감소, 헛보정이 늘지 않음
@@ -60,6 +61,11 @@ def ints(s: str) -> list[int]:
 
 def run_name(model: str, n: int, seed: int) -> str:
     return f'{model}_n{n}_s{seed}'
+
+
+def op_dir(off: float) -> str:
+    """작업자 닫힌 루프 폴더: 초기화 뒤 잔차 끄는 시간이 기본(3초)이면 test_A_op, 아니면 test_A_op_off<초>."""
+    return 'test_A_op' if off == 3.0 else f'test_A_op_off{off:g}'
 
 
 def sh(cmd: list[str], log: str | None = None) -> None:
@@ -176,7 +182,8 @@ def worse_frac(rows: list[dict], base: dict[str, dict], axes=('height', 'work'),
     return bad / n if n else float('nan')
 
 
-def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, args_desc: str) -> tuple[str, dict]:
+def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, args_desc: str,
+                 op_offs=(3.0,)) -> tuple[str, dict]:
     runs = os.path.join(X, 'runs')
     r0 = {k: load_json(os.path.join(runs, 'R0', f'replay_{k}.json')) for k in ('test_A', 'test_B')}
     r0_op = load_json(os.path.join(runs, 'R0', 'test_A_op', 'eval_shared.json'))
@@ -191,10 +198,11 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
                 if not os.path.isfile(os.path.join(d, 'residual.pt')):
                     continue
                 A, B = load_json(os.path.join(d, 'replay_test_A.json')), load_json(os.path.join(d, 'replay_test_B.json'))
-                op = load_json(os.path.join(d, 'test_A_op', 'eval_shared.json'))
+                ops = {op_dir(v): g_all(load_json(os.path.join(d, op_dir(v), 'eval_shared.json'))) for v in op_offs}
                 tl = load_json(os.path.join(d, 'train_log.json')) or {}
                 summary['runs'][name] = {
-                    'model': m, 'n': n, 'seed': s, 'test_A': g_all(A), 'test_B': g_all(B), 'test_A_op': g_all(op),
+                    'model': m, 'n': n, 'seed': s, 'test_A': g_all(A), 'test_B': g_all(B),
+                    'test_A_op': g_all(load_json(os.path.join(d, 'test_A_op', 'eval_shared.json'))), **ops,
                     'offline': tl.get('offline', {}), 'train_seconds': tl.get('train_seconds'),
                     'B_worse_frac': worse_frac((B or {}).get('episodes', []), base_B) if B else None}
     L = [f'# 잔차 비교 R0~R4 ({os.path.basename(X)})', '', args_desc, '',
@@ -245,22 +253,25 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
 
     Aop = summary['R0']['test_A_op']
     L += ['## 시험 A, 가상 작업자가 잔차 위에서 다시 개입 (닫힌 루프)', '',
-          '| 모델 | 학습 수 | 시드 | 좌우 | 높이 | 작업각 | 진행각 | 클러치/에피소드 | 쥔 시간 % | 사람 보정 구간 % |',
-          '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+          '초기화 뒤 끔 = 작업자가 오프셋 초기화 버튼을 누른 뒤 잔차를 끄는 시간 (설계 기본 3초).', '',
+          '| 모델 | 학습 수 | 시드 | 초기화 뒤 끔 s | 좌우 | 높이 | 작업각 | 진행각 | 클러치/에피소드 | 쥔 시간 % | 초기화/에피소드 |',
+          '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
     if Aop:
-        L.append(f'| R0 없음 | - | - | {err_cells(Aop, A0)} | {Aop.get("n_clutch", 0):.1f} | '
-                 f'{Aop.get("clutch_frac", 0) * 100:.1f} | {Aop.get("human_frac", 0) * 100:.0f} |')
+        L.append(f'| R0 없음 | - | - | - | {err_cells(Aop, A0)} | {Aop.get("n_clutch", 0):.1f} | '
+                 f'{Aop.get("clutch_frac", 0) * 100:.1f} | {Aop.get("n_reset", 0):.1f} |')
     for m in models:
         for n in op_sizes:
-            names = [run_name(m, n, s) for s in op_seeds if run_name(m, n, s) in summary['runs']]
-            names = [k for k in names if summary['runs'][k]['test_A_op']]
-            if not names:
-                continue
-            g = {a: float(np.mean(agg(names, 'test_A_op', a))) for a in AXES}
-            L.append(f'| {R_NAME[m]} | {n} | {len(names)} | {err_cells(g, A0)} | '
-                     f'{np.mean(agg(names, "test_A_op", "n_clutch")):.1f} | '
-                     f'{np.mean(agg(names, "test_A_op", "clutch_frac")) * 100:.1f} | '
-                     f'{np.mean(agg(names, "test_A_op", "human_frac")) * 100:.0f} |')
+            for v in op_offs:
+                key = op_dir(v)
+                names = [run_name(m, n, s) for s in op_seeds if run_name(m, n, s) in summary['runs']]
+                names = [k for k in names if summary['runs'][k].get(key)]
+                if not names:
+                    continue
+                g = {a: float(np.mean(agg(names, key, a))) for a in AXES}
+                L.append(f'| {R_NAME[m]} | {n} | {len(names)} | {v:g} | {err_cells(g, A0)} | '
+                         f'{np.mean(agg(names, key, "n_clutch")):.1f} | '
+                         f'{np.mean(agg(names, key, "clutch_frac")) * 100:.1f} | '
+                         f'{np.mean(agg(names, key, "n_reset")):.1f} |')
     L.append('')
 
     B0 = summary['R0']['test_B']
@@ -359,6 +370,8 @@ def main(argv=None):
     ap.add_argument('--seeds', default='0,1,2')
     ap.add_argument('--op-sizes', default='50,100', help='작업자 닫힌 루프를 돌릴 학습 수')
     ap.add_argument('--op-seeds', default='0', help='작업자 닫힌 루프를 돌릴 시드')
+    ap.add_argument('--op-residual-off', default='3',
+                    help='작업자 닫힌 루프에서 초기화 버튼 뒤 잔차를 끄는 시간 [s], 쉼표로 여럿 (기본 3 = 설계값)')
     ap.add_argument('--judge-sizes', default='50,100')
     ap.add_argument('--jobs', type=int, default=8, help='에피소드 병렬 프로세스 수')
     ap.add_argument('--train-jobs', type=int, default=1, help='동시에 학습할 모델 수 (GPU면 1)')
@@ -375,6 +388,7 @@ def main(argv=None):
     models = [m for m in args.models.split(',') if m]
     sizes, seeds = ints(args.sizes), ints(args.seeds)
     op_sizes, op_seeds, judge = ints(args.op_sizes), ints(args.op_seeds), ints(args.judge_sizes)
+    op_offs = [float(x) for x in args.op_residual_off.split(',') if x]
     py = sys.executable
     logs = os.path.join(X, 'logs')
     os.makedirs(logs, exist_ok=True)
@@ -386,7 +400,21 @@ def main(argv=None):
         kin += ['--base-tag', args.base_tag]
     t0 = time.time()
 
+    cfg_path = os.path.join(runs, 'R0', 'config.json')
+    data_cfg = {'test_pick': args.test_pick, 'cam_bias': args.cam_bias, 'random_bias': args.random_bias,
+                'operator': args.operator, 'train_pick': args.train_pick, 'val_pick': args.val_pick}
+    if 'data' not in stages and os.path.isfile(cfg_path):
+        # 시험 묶음은 data 단계에서 정해진다: 뒤 단계는 그때 설정을 쓴다 (작업자 닫힌 루프가 R0와 같은 시험을 돌도록)
+        old = load_json(cfg_path)
+        for k in ('test_pick', 'cam_bias', 'random_bias', 'operator', 'train_pick', 'val_pick'):
+            if old.get(k) is not None and str(old[k]) != str(getattr(args, k)):
+                print(f'주의: --{k.replace("_", "-")} {getattr(args, k)} 대신 data 단계 값 {old[k]}을 씀')
+                setattr(args, k, old[k])
+        kin[kin.index('--cam-bias') + 1] = args.cam_bias
     if 'data' in stages:
+        os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
+        with open(cfg_path, 'w', encoding='utf-8') as f:
+            json.dump(data_cfg, f, ensure_ascii=False, indent=1)
         if policy not in RULES and not os.path.isfile(policy):
             sys.exit(f'기본 정책이 없음: {policy} (docs/policies.md의 Release base-policy-v1 policy.pt)')
         sh(kin + ['--split', 'train', '--pick', str(args.train_pick), '--operator', args.operator,
@@ -449,15 +477,18 @@ def main(argv=None):
                         print(f'  {run_name(m, n, s)} {k}: 높이 {g.get("height", float("nan")):.3f} mm, '
                               f'작업각 {g.get("work", float("nan")):.3f}° ({time.time() - t1:.0f} s)', flush=True)
                     if n in op_sizes and s in op_seeds:
-                        sh(kin + ['--split', 'test', '--pick', str(args.test_pick), '--operator', args.operator,
-                                  '--residual', rp, '--out', os.path.join(d, 'test_A_op')], os.path.join(logs, 'eval.log'))
+                        for v in op_offs:
+                            sh(kin + ['--split', 'test', '--pick', str(args.test_pick), '--operator', args.operator,
+                                      '--residual', rp, '--residual-off', f'{v:g}', '--out', os.path.join(d, op_dir(v))],
+                               os.path.join(logs, 'eval.log'))
         print(f'eval 끝 ({time.time() - t0:.0f} s)', flush=True)
 
     if 'report' in stages:
         desc = (f'기본 정책 {args.base_tag}, 고정 치우침 {args.cam_bias} [mm, mm, deg, deg], 작업자 {args.operator}, '
-                f'학습 나눔 시편군마다 {args.train_pick}개 중 앞 N개, 시험 시편군마다 {args.test_pick}개, '
+                f'학습 기록 시편군마다 {args.train_pick}개(합 {4 * int(args.train_pick)}개) 중 앞 N개, '
+                f'시험 시편군마다 {args.test_pick}개, '
                 f'시험 B 에피소드별 치우침 ±{args.random_bias}.')
-        text, summary = build_report(X, models, sizes, seeds, op_sizes, op_seeds, judge, desc)
+        text, summary = build_report(X, models, sizes, seeds, op_sizes, op_seeds, judge, desc, op_offs)
         with open(os.path.join(X, 'report.md'), 'w', encoding='utf-8') as f:
             f.write(text)
         with open(os.path.join(X, 'residual_summary.json'), 'w', encoding='utf-8') as f:

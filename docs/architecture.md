@@ -127,9 +127,10 @@ $$
 | `FollowerStepper` ([`follower_control.py`](../weld_teleop/weld_teleop/follower_control.py)) | opti3 IK, 관절 속도 제한, 추적 오차·리밋 정지 | 그대로 사용. 공유 제어 진입 시 내부 명령값을 실측값으로 동기화 |
 | `TeleopLoop` ([`teleop_loop.py`](../weld_teleop/weld_teleop/teleop_loop.py)) | 리더 FK → 매핑 → IK 1주기, 도달 범위 밖에서 재기준 | 상태기계의 단계 전이와 정책 입력을 받는 루프로 확장 |
 | [`sim_bridge/`](../sim_bridge/) | Isaac Sim 6.1 UDP 연결, Enter 키 클러치, 목표 마커 | 시험 환경으로 계속 사용 |
-| 공유 제어 ([`shared_control.py`](../learning/shared_control.py), [`shared_to_sim.py`](../sim_bridge/shared_to_sim.py)) | 고정 기본 정책(base-v1) + 리더 사람 보정, 그리퍼 클러치, 유지 오프셋, 초기화 버튼, 시작 트리거, 개입 기록 | Isaac 시뮬에서 개입 데이터 수집. 잔차 모델 학습은 다음 단계 |
+| 공유 제어 ([`shared_control.py`](../learning/shared_control.py), [`shared_to_sim.py`](../sim_bridge/shared_to_sim.py)) | 고정 기본 정책(base-v1) + 리더 사람 보정, 그리퍼 클러치, 유지 오프셋, 초기화 버튼, 시작 트리거, 개입 기록 | Isaac 시뮬에서 개입 데이터 수집. `--residual`로 학습한 잔차 모델을 켜고 돈다 |
 | 단계 상태기계 ([`weld_cycle/`](../weld_cycle/README.md)) | 시작 트리거 → 접근 → 아크 ON → 용접 → 크레이터 → 후퇴, 일시정지·재개, 하드 인터록 잠금, 가상 용접기, 고장 주입, Isaac 실행기 `--full-cycle` | 실기에서는 같은 상태기계에 실제 트리거·중지 버튼, 용접기 I/O, 안전 PLC 신호를 넣음 |
 | 가상 작업자와 운동학 공유 제어 ([`virtual_operator.py`](../learning/virtual_operator.py), [`shared_kinematic.py`](../learning/shared_kinematic.py)) | Isaac 없이 base-v1 + 가상 작업자(실제 이음매를 보고 지연·문턱을 두고 리더를 움직임)로 합성 개입 에피소드 생성, 같은 공유 제어 규칙과 기록 형식 | 잔차 모델 사전학습 데이터와 운동학 비교 실험 |
+| 잔차 모델 ([`train_residual.py`](../learning/train_residual.py), [`residual_policy.py`](../learning/residual_policy.py), [`residual_experiment.py`](../learning/residual_experiment.py)) | MLP·묶음 MLP·ACT·Diffusion 잔차 학습, 묶음 이어 붙이기·게이트·퍼짐 축소 실행기, R0~R4 운동학 비교 | 비교 실험으로 잔차 형태를 정함 ([잔차 모방학습 정책 설계](residual-imitation.md)) |
 
 새로 필요한 것은 단계 상태기계의 임계값 확정(Isaac 기록으로)과 실기 장치 연결, 이음매 경로 계층(시뮬에서는 USD 모재에서 추출), 잔차 모델, 실기 쪽 시작 트리거·클러치 장치·오프셋 초기화 버튼과 정책 추론 연결, 실기 개입의 LeRobotDataset 기록입니다.
 

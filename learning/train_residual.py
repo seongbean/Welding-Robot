@@ -12,7 +12,8 @@ docs/residual-imitation.md "구현 순서" 3. 기본 정책(base-v1)은 고정�
 
 - 기록 폴더: learning.shared_kinematic 또는 sim_bridge/shared_to_sim.py의 *.npz (.failed.npz는 뺌). 여러 개 가능.
   처음 읽을 때 기록마다 residual_frames를 계산해 <폴더>/frames/residual_frames.npz에 저장하고 다음부터는 그것을 쓴다.
-- 입력: 기본 정책과 같은 관측 57개(section, profile, progress, mode) + base_c 4개, 학습 세트로 정규화.
+- 입력: 기본 정책과 같은 관측 57개(section, profile, progress, mode) + base_c 4개, 학습 세트로 정규화 (표준편차 0.01 미만인
+  입력은 나누지 않고, 정규화한 값은 ±10으로 자름. 토치 근처 유효 표시처럼 학습에서 늘 1이던 값이 시험에서 0이 되면 튀지 않게).
   Diffusion은 직전 주기까지 2프레임. 토치 자세·사람 보정·직전 잔차는 넣지 않는다.
 - 정답: 앞으로 H 주기 묶음 (chunk_labels), 축별 한도(±5 mm, ±10°)로 나눠 [-1, 1]. 클러치 직전 2초(keep 거짓)는 뺀다.
   게이트 정답 = 그 주기 정답이 0이 아님.
@@ -47,6 +48,14 @@ LIMIT = np.array([5.0, 5.0, 10.0, 10.0])
 DEFAULT_STEPS = {'mlp': 3000, 'chunk_mlp': 3000, 'act': 4000, 'diffusion': 6000}
 DEFAULT_LR = {'mlp': 1e-3, 'chunk_mlp': 1e-3, 'act': 1e-4, 'diffusion': 3e-4}
 CACHE_VERSION = 1
+
+
+SD_MIN = 0.01         # 정규화: 표준편차가 이보다 작은 입력은 나누지 않음
+Z_CLIP = 10.0         # 정규화한 입력을 ±Z_CLIP으로 자름 (학습에 없던 값이 튀지 않게)
+
+
+def normalize(x: np.ndarray, mu, sd) -> np.ndarray:
+    return np.clip((x - mu) / sd, -Z_CLIP, Z_CLIP).astype(np.float32)
 
 
 def record_files(folder: str) -> list[str]:
@@ -280,9 +289,10 @@ def main(argv=None):
     tr = build_arrays(fr, train_eps, H)
     va = build_arrays(frv, val_eps, H)
     mu = tr['x'][tr['keep']].mean(0)
-    sd = np.maximum(tr['x'][tr['keep']].std(0), 1e-3)
-    xn_tr = ((tr['x'] - mu) / sd).astype(np.float32)
-    xn_va = ((va['x'] - mu) / sd).astype(np.float32)
+    sd = tr['x'][tr['keep']].std(0)
+    sd = np.where(sd < SD_MIN, 1.0, sd)        # 학습에서 거의 안 변한 입력(예: 토치 근처 유효 표시)은 키우지 않음
+    xn_tr = normalize(tr['x'], mu, sd)
+    xn_va = normalize(va['x'], mu, sd)
     w = sample_weights(tr)
     print(f'{args.model}: 학습 기록 {len(train_eps)}개 프레임 {int(tr["keep"].sum())} (보정 프레임 '
           f'{tr["g"][tr["keep"]].mean() * 100:.0f}%), 검증 기록 {len(val_eps)}개, H {H}, 단계 {steps}, 장치 {dev}', flush=True)

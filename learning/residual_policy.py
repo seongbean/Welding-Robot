@@ -88,8 +88,9 @@ class ResidualPolicy:
         self.gen = self.torch.Generator().manual_seed(self.seed)
 
     def _x(self, obs, base_c) -> np.ndarray:
+        from .train_residual import normalize
         x = np.r_[np.asarray(obs, dtype=np.float32)[self.idx], np.asarray(base_c, dtype=np.float32)]
-        return ((x - self.mu) / self.sd).astype(np.float32)
+        return normalize(x, self.mu, self.sd)
 
     def _pick(self, S: np.ndarray) -> np.ndarray:
         """샘플 (K, H, 4) 중 실행할 것: 직전 묶음의 남은 칸과 가장 가까운 것 (없으면 평균에 가장 가까운 것)."""
