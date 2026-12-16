@@ -62,6 +62,15 @@ class DepthRig:
             log(f'[depth] 카메라 층 추가: {CAMERA_LAYER}')
         # 카메라 값은 세션 층에 쓴다: 카메라 층이 세션 층 아래에 있으면 루트 층에 쓴 값은 세션 층 값에 가려진다
         self.edit = stage.GetSessionLayer()
+        # 표시용 프림(목표 마커, 이음매 선)은 처음부터 계속 숨긴다. 찍을 때만 숨기면 동기 캡처(orchestrator.step)에서
+        # 숨김이 영상에 반영되지 않아 마커 구와 이음매 선이 손목 depth에 찍혔다 (20261204-depth-section 4단계 필릿 틈새)
+        with Usd.EditContext(stage, self.edit):
+            for p in self.hide_paths:
+                prim = stage.GetPrimAtPath(p)
+                if prim.IsValid():
+                    UsdGeom.Imageable(prim).GetVisibilityAttr().Set(UsdGeom.Tokens.invisible)
+        if self.hide_paths:
+            log(f'[depth] depth를 찍는 동안 표시용 프림을 숨깁니다: {", ".join(self.hide_paths)}')
         # 찍기는 rep.orchestrator.step(wait_for_render=True)로 한다: 그 장의 렌더가 끝난 depth를 받는다.
         # 재생 중 자동 캡처는 끈다 (켜 두면 annotator 값이 앞서 렌더한 장의 것일 수 있다)
         self.sync = sync
@@ -230,7 +239,7 @@ class DepthRig:
 
     def _grab(self, world, name: str, hide_robot: bool = False):
         hidden = []
-        paths = self.hide_paths + ([self.robot_path] if hide_robot else [])
+        paths = [self.robot_path] if hide_robot else []
         with Usd.EditContext(self.stage, self.edit):
             for p in paths:
                 prim = self.stage.GetPrimAtPath(p)
