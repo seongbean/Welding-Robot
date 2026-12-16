@@ -183,3 +183,20 @@ def test_compare_exp_reads_isaac_fixed_captures(tmp_path, monkeypatch, part_cfg,
     compare.main(['--exp', exp, '--camera-cfg', str(cfg), '--train-samples', '20', '--stride', '2'])
     rep = json.loads((paths.exp_dir(exp, 'icp') / 'icp_report.json').read_text(encoding='utf-8'))
     assert set(rep['families']) == {'butt_v', 'fillet_t'}
+
+
+def test_compare_synth_pairs_same_scenario(tmp_path, part_cfg, cam_cfg):
+    """렌더 캡처 자리에 같은 config로 만든 노이즈 없는 합성 캡처를 두면 짝 비교(렌더 − clean)가 0이다."""
+    from seam_path import compare_synth
+    cfg = tmp_path / 'cam.yaml'
+    cfg.write_text(yaml.safe_dump(cam_cfg), encoding='utf-8')
+    c = synth_capture(_scenario(part_cfg, 'butt_v'), None, cam_cfg, clean=True)
+    save_capture(tmp_path / 'caps' / 'butt_v_0000.npz', **c)
+    compare_synth.main(['--captures', str(tmp_path / 'caps'), '--camera-cfg', str(cfg), '--noisy', '1',
+                        '--stride', '2', '--out', str(tmp_path / 'pair')])
+    rep = json.loads((tmp_path / 'pair' / 'pair_report.json').read_text(encoding='utf-8'))
+    row = rep['captures'][0]
+    assert row['cam_pose_diff'][0] < 1e-6
+    assert max(row['render_vs_clean'][k] for k in ('lateral', 'height', 'along')) < 1e-3   # mm
+    assert len(row['noisy']) == 1 and rep['families']['butt_v']['n'] == 1
+    assert (tmp_path / 'pair' / 'pair_report.md').is_file()

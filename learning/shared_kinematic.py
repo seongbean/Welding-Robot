@@ -79,11 +79,14 @@ def name_seed(name: str, seed: int = 0) -> int:
 
 
 def run_episode(policy, scn: dict, human_cfg: dict, operator='standard', sensor_seed: int = 0,
-                op_seed: int = 0, residual=None, dt: float = 0.01, residual_off_s: float = 3.0
-                ) -> tuple[Recorder, str, dict]:
+                op_seed: int = 0, residual=None, dt: float = 0.01, residual_off_s: float = 3.0, seam=None,
+                name: str = '') -> tuple[Recorder, str, dict]:
     """운동학 공유 제어 한 에피소드. operator: 성격 이름(make_style), OperatorStyle, 또는 'none'.
+    seam: seam_path.runtime.SeamPathSource면 추정 경로를 이음매 경로 모듈로 (name = 시나리오 이름).
     반환: (기록, 'done' 또는 'timeout', 작업자 설정)."""
     model = PartErrorModel(scn)
+    if seam is not None:
+        seam.apply(model, name)
     expert = ScriptedExpert(model, default_home_pose(), weld_only=True)
     human = HumanCorrection(**human_cfg)
     if operator == 'none':
@@ -164,7 +167,8 @@ def _job(job: dict) -> dict:
     scn = job['scn']
     t0 = time.time()
     rec, result, op_cfg = run_episode(_WORKER[path], scn, job['human'], job['operator'], job['sensor_seed'],
-                                      job['op_seed'], residual=res, residual_off_s=job.get('residual_off', 3.0))
+                                      job['op_seed'], residual=res, residual_off_s=job.get('residual_off', 3.0),
+                                      seam=job.get('seam'), name=job['name'])
     out = os.path.join(job['out'], job['name'] + ('.npz' if result == 'done' else '.failed.npz'))
     timing = None
     if res is not None:
@@ -172,7 +176,8 @@ def _job(job: dict) -> dict:
         timing = timing_summary(res.timings)
     rec.save(out, scn, result=result, runner='kinematic_shared', policy=path, policy_sha256=job['sha256'],
              policy_tag=job['tag'], residual=res_cfg, residual_sha256=job.get('residual_sha256'),
-             residual_timing=timing, residual_off_s=job.get('residual_off', 3.0), sensor_seed=job['sensor_seed'], operator=op_cfg,
+             residual_timing=timing, residual_off_s=job.get('residual_off', 3.0), sensor_seed=job['sensor_seed'],
+             operator=op_cfg,
              operator_spec=job['operator'], op_seed=job['op_seed'], human=job['human'],
              cam_bias=cam_bias(scn).tolist())
     rows = {k: np.array(v) for k, v in rec.rows.items()}
@@ -309,8 +314,11 @@ def main(argv=None):
     ap.add_argument('--jobs', type=int, default=1, help='병렬 프로세스 수')
     ap.add_argument('--overwrite', action='store_true', help='이미 있는 기록도 다시 만든다')
     ap.add_argument('--report-only', action='store_true', help='실행 없이 --out의 기록으로 요약만')
+    from seam_path import runtime as seam_runtime
+    seam_runtime.add_args(ap)
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    seam = seam_runtime.from_args(args)
     if args.report_only:
         if not args.out:
             ap.error('--report-only에는 --out이 필요합니다')
@@ -344,7 +352,8 @@ def main(argv=None):
                        limit=args.limit, cam_bias=args.cam_bias, operator=args.operator, seed=args.seed, human=human,
                        out=out, n=len(todo), pick=args.pick, cam_bias_random=args.cam_bias_random,
                        residual=args.residual, residual_sha256=res_sha, gate=not args.no_gate,
-                       spread=not args.no_spread, residual_off_s=args.residual_off)
+                       spread=not args.no_spread, residual_off_s=args.residual_off,
+                       seam_path=seam.config() if seam else 'scenario')
     jobs = []
     for name, scn in todo:
         if args.cam_bias is not None:
@@ -358,7 +367,7 @@ def main(argv=None):
         jobs.append({'policy': args.policy, 'sha256': digest, 'tag': tag, 'scn': scn, 'name': name, 'out': out,
                      'human': human, 'operator': args.operator, 'sensor_seed': name_seed(name),
                      'op_seed': name_seed(name, args.seed + 1), 'residual': args.residual, 'residual_sha256': res_sha,
-                     'gate': not args.no_gate, 'spread': not args.no_spread, 'residual_off': args.residual_off})
+                     'gate': not args.no_gate, 'spread': not args.no_spread, 'residual_off': args.residual_off, 'seam': seam})
     print(f'시나리오 {len(todo)}개 (나눔 {args.split}), 새로 돌릴 것 {len(jobs)}개, 작업자 {args.operator}, '
           f'카메라 보정 오차 {args.cam_bias or "시나리오 값"} → {os.path.abspath(out)}', flush=True)
     t0 = time.time()

@@ -3,9 +3,11 @@
 모재 CAD + 셀 고정 depth 카메라 점군 → ICP → 이음매 경로 p(s)·이음매 좌표계·틈새 폭을 내는 독립 모듈입니다
 ([아키텍처](../docs/architecture.md) "상위 층: 이음매 경로는 계산한다"). numpy만 씁니다.
 
-정책은 이 모듈을 직접 부르지 않습니다. 학습 데이터(`sim_errors`)는 기본으로 실제 경로에 ICP 잔차를 분포에서 뽑아
-추정 경로를 만들고, 이 모듈은 그 분포가 맞는지 재는 데 씁니다 (`compare.py`, [실험 20261204-seam-icp](../docs/experiments/20261204-seam-icp.md)).
-선택으로 `fill_icp.py`가 묶음 시나리오의 ICP 잔차를 이 모듈로 실제 계산한 값으로 바꿉니다 ([실험 20261216-icp-fill](../docs/experiments/20261216-icp-fill.md)).
+학습 데이터(`sim_errors`)는 기본으로 실제 경로에 ICP 잔차를 분포에서 뽑아 추정 경로를 만들고, 이 모듈은 그 분포가 맞는지 재는 데
+씁니다 (`compare.py`, [실험 20261204-seam-icp](../docs/experiments/20261204-seam-icp.md)). 선택으로 `fill_icp.py`가 묶음 시나리오의
+ICP 잔차를 이 모듈로 실제 계산한 값으로 바꿉니다 ([실험 20261216-icp-fill](../docs/experiments/20261216-icp-fill.md)).
+정책 실행기는 `--seam-path`를 주면 에피소드마다 이 모듈로 추정 경로를 계산해 씁니다 (`runtime.py`, 아래 "정책 실행기에 연결",
+[실험 20261217-seam-runtime](../docs/experiments/20261217-seam-runtime.md)). 기본은 예전처럼 시나리오의 잔차입니다.
 
 | 파일 | 하는 일 |
 | --- | --- |
@@ -16,6 +18,8 @@
 | `io.py` | 캡처 파일(.npz) 형식. Isaac 렌더 캡처(렌더 depth 비교 작업의 고정 카메라)와 같은 키 |
 | `fill_icp.py` | 묶음 시나리오마다 합성 고정 카메라 점군 → ICP → 잔차를 `scn['icp']`에 씀 (선택 단계, 뽑았던 값은 `icp_fill.sampled`) |
 | `compare.py` | 캡처 여러 개에 ICP를 돌려 잔차를 학습 분포(config `icp_xyz_mm`·`icp_rot_deg`)와 같은 지표로 비교, `icp_report.md` |
+| `runtime.py` | 정책 실행기의 `--seam-path`: 에피소드 시작 전에 고정 카메라 캡처(합성 또는 Isaac 렌더) → ICP → 강체 경로를 추정 경로로 (`scn['icp']`를 바꾸고 원래 값은 `scn['seam_path']`) |
+| `compare_synth.py` | 렌더(Isaac) 캡처마다 같은 시나리오 합성 캡처(노이즈 없음·있음)를 만들어 ICP 결과를 짝지어 비교, `pair_report.md` ([실험 20261217-render-icp](../docs/experiments/20261217-render-icp.md)) |
 | `config/cell_camera.yaml` | 합성 카메라 배치·내부 값·노이즈 (모두 가정치) |
 
 ## 쓰는 법
@@ -46,6 +50,7 @@ python -m seam_path.synth --family butt_v --n 20 --exp $E                 # 합�
 python -m seam_path.compare --exp $E                                        # captures/, depth/fixed/ 아래 모두 → icp/icp_report.md
 python -m seam_path.compare --synthetic 20 --exp $E                         # 합성을 바로 만들어 비교 (네 군)
 python -m seam_path.compare --captures <Isaac 캡처 폴더> --out <폴더>        # Isaac 렌더 캡처 (receiver --exp면 <실험>/depth/fixed/, 위 --exp가 같이 읽음)
+python -m seam_path.compare_synth --captures <Isaac 캡처 폴더> --exp $E --jobs 4   # 같은 시나리오 합성과 짝 비교 → icp/pair_report.md
 ```
 
 학습 데이터의 ICP 잔차를 이 모듈로 채우기 (make_scenarios 다음, run_batch 전):
@@ -61,6 +66,43 @@ python sim_bridge/run_batch.py --exp $E --kinematic --jobs 4
 - 시나리오당 3–10초 (클라우드 4코어, `--jobs 4`로 1/5 묶음 188개 2분 반). 이미 채운 것은 건너뜁니다 (`--overwrite`).
 - 시나리오에 `icp_fill`이 붙습니다: `sampled`(뽑았던 잔차), `icp`(rmse, 수렴, 고정한 방향 수), `metrics`·`metrics_sampled`(compare.py 지표).
 - 잔차는 모재 좌표계 값이라 run_batch의 자동 배치 뒤에도 그대로 맞습니다. 노이즈는 `config/cell_camera.yaml` 가정치입니다.
+
+## 정책 실행기에 연결 (--seam-path)
+
+정책 실행기는 기본으로 추정 경로를 시나리오에서 만듭니다: p_est(s) = T_place · `scn['icp']` · p_nom(s). `--seam-path`를 주면 에피소드를
+시작하기 전에(구동기를 만들기 전에) 고정 카메라 캡처로 `estimate_seam`을 돌려 그 강체 경로를 추정 경로로 씁니다. 정책 관측과 행동은
+그대로이고(단면은 추정 경로 좌표계), 바뀌는 것은 T_est 하나입니다. 모재 좌표계 잔차 inv(T_place) · T_icp를 `scn['icp']`에 써서,
+기록에 저장되는 시나리오로 다시 계산하는 정답·오차도 같은 경로를 씁니다. 원래 잔차·ICP 요약·실제 배치 대비 잔차 지표·잰 틈새는 `scn['seam_path']`.
+
+| `--seam-path` | 캡처 | 쓰임 |
+| --- | --- | --- |
+| `scenario` (기본) | 없음 | 예전 그대로 (시나리오의 뽑은 잔차 또는 fill_icp로 채운 잔차) |
+| `synth` | 합성 고정 카메라, 노이즈 `config/cell_camera.yaml` (가정치) | 난수가 (`--seam-seed`, 시나리오 이름)이라 같은 시나리오면 `fill_icp`와 같은 잔차. 즉 fill_icp를 실행 때 하는 것 |
+| `synth-clean` | 합성, 노이즈·구멍·가림 없음 | 형상 오차 몫만. Isaac 렌더와 0.03 mm 안으로 같음 ([20261217-render-icp](../docs/experiments/20261217-render-icp.md)) |
+| `capture` | Isaac: receiver 고정 카메라 렌더 캡처. 운동학: `--seam-captures` 폴더의 `<이름>.npz` 또는 `<이름>_r*.npz` | 실제 실행 흐름 (카메라 → ICP → 경로) |
+
+쓸 수 있는 실행기: `learning.evaluate`(닫힌 루프만, 결과 `eval_seam_<모드>.json`), `learning.shared_kinematic`, `weld_cycle.run_kinematic`,
+`sim_bridge/policy_to_sim.py`, `sim_bridge/shared_to_sim.py`, `sim_bridge/expert_to_sim.py`(`--full-cycle` 포함).
+
+Isaac `capture`는 receiver를 `--exp <ID>`(또는 `--depth-out`)로 띄워 고정 카메라를 켭니다 (손목 카메라가 필요 없으면 `--no-wrist-cam`).
+보내는 쪽은 새 reset_id로 장면 패킷만 보내고(로봇은 그대로 두고 receiver가 로봇을 숨기고 찍음) `<depth>/fixed/<시나리오>_r<reset_id>.npz`가
+생길 때까지 기다린 뒤(`--seam-wait`, 기본 60초) ICP를 돌리고, 같은 reset_id로 로봇을 시작 자세에 놓습니다. receiver는 같은 에피소드로 보고
+다시 찍지 않습니다. 캡처를 못 받으면 결과 `scan`으로 기록 없이 넘어가고 다음 실행에서 다시 합니다. `--seam-captures` 기본은 `--exp`의 `depth/`.
+
+```bat
+:: 터미널 1
+C:\isaacsim\python.bat sim_bridge\isaac_opti3_receiver.py --lockstep --headless --exp 2026MMDD-이름 --no-wrist-cam
+:: 터미널 2
+python sim_bridge\policy_to_sim.py --policy <policy.pt> --scenarios <에피소드 폴더> --exp 2026MMDD-이름 ^
+    --follower-urdf C:\...\opti3.urdf --seam-path capture
+:: 운동학 평가 (Isaac 없이)
+python -m learning.evaluate <policy.pt> rule --data <data> --episodes <episodes> --seam-path synth --jobs 8
+```
+
+- 경로는 강체 경로 p(s) = T_icp · p_nom(s)입니다. 국소 단면 어긋남(`est.local`)은 기록만 하고 경로에 더하지 않습니다 (base-v1은 강체 추정
+  경로 좌표계의 정답으로 학습).
+- 에피소드마다 ICP 3–10초가 더 걸립니다 (Isaac은 그동안 receiver가 그대로 돎).
+- 파이프 루트 틈새 0 mm(깨끗함·단독 일부, CAD 틈새 3 mm)는 관 축 방향 ICP 해가 둘이라(±0.45 mm, 20261217-render-icp) 렌더·합성에 따라 다른 쪽으로 갈 수 있습니다.
 
 ## 캡처 파일 (.npz)
 

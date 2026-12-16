@@ -89,6 +89,9 @@ GitHub Actions의 "Experiment" 워크플로(`.github/workflows/experiment.yml`)�
 - 평가 결과는 `runs/<정책>/eval.json`(`--name X`면 `eval_X.json`, 규칙 기준선은 `runs/rule/eval.json`), 학습 곡선은 `train_log.json`.
 - 높이 오차는 시작 30 mm와 나머지로도 나눠 나온다. 시작 구간 스캔으로 학습한 정책(`policy.pt`의 `prescan`)은 닫힌 루프에서도 스캔을 넣는다.
 - 닫힌 루프 평가는 로봇이 명령을 바로 따라간다고 가정한다. Isaac 추종 오차는 들어가지 않는다.
+- `--seam-path synth`(또는 `synth-clean`, `capture --seam-captures <폴더>`)면 닫힌 루프의 추정 경로를 시나리오의 ICP 잔차 대신
+  이음매 경로 모듈(고정 카메라 점군 → ICP)로 에피소드마다 계산한다. 결과는 `eval_seam_<모드>.json`이고 시편군별 경로 잔차 요약이 붙는다
+  ([seam_path/README.md](../seam_path/README.md) "정책 실행기에 연결"). `shared_kinematic`, `weld_cycle.run_kinematic`도 같은 옵션.
   Isaac에서 정책이 직접 opti3를 모는 닫힌 루프는 `sim_bridge/policy_to_sim.py` ([sim_bridge/README.md](../sim_bridge/README.md) "학습 정책으로 몰기").
 
 ### 합성 개입 에피소드 (운동학 공유 제어)

@@ -223,8 +223,11 @@ def main(argv=None):
     ap.add_argument('--max-time', type=float, default=600.0, help='에피소드 하나의 최대 실제 시간 [s]')
     ap.add_argument('--overwrite', action='store_true')
     ap.add_argument('--report-only', action='store_true', help='실행 없이 저장된 에피소드로 요약만')
+    from seam_path import runtime as seam_runtime
+    seam_runtime.add_args(ap, isaac=True)
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    seam = seam_runtime.from_args(args)
 
     run = args.run or (args.policy if args.policy in RULES else
                        os.path.basename(os.path.dirname(os.path.abspath(args.policy))) or 'policy')
@@ -246,7 +249,8 @@ def main(argv=None):
         paths.record_stage(args.exp, 'policy_to_sim', policy=args.policy, policy_sha256=paths.file_sha256(args.policy),
                            scenarios=args.scenarios, split=args.split, only=args.only, per_family=args.per_family,
                            limit=args.limit, out=out, follower_urdf=args.follower_urdf,
-                           follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo))
+                           follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
+                           seam_path=seam.config() if seam else 'scenario')
         if todo:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from expert_to_sim import SimLink, build_stepper, run_episode
@@ -266,10 +270,10 @@ def main(argv=None):
                     t1 = time.time()
                     rec, scn_out, result = run_episode(
                         link, stepper, scn, scn_path, home_q=home, sensor_seed=seed, reset_id=base_id + k,
-                        max_time=args.max_time,
+                        max_time=args.max_time, seam_path=seam,
                         make_driver=lambda m, e, seed=seed: PolicyDriver(policy, m, e, sensor_seed=seed))
                     print(f'\n  결과 {result}, {len(rec)} 주기, {time.time() - t1:.0f} s')
-                    if result == 'reach':          # 배치 실패(place)는 receiver 문제일 수 있어 다음에 다시 함
+                    if result == 'reach':          # 배치·캡처 실패(place, scan)는 receiver 문제일 수 있어 다음에 다시 함
                         skipped[name] = result
                         save_skipped(out, skipped)
                     elif len(rec):
