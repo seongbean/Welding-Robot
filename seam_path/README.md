@@ -16,6 +16,7 @@
 | `io.py` | 캡처 파일(.npz) 형식. Isaac 렌더 캡처(렌더 depth 비교 작업의 고정 카메라)와 같은 키 |
 | `fill_icp.py` | 묶음 시나리오마다 합성 고정 카메라 점군 → ICP → 잔차를 `scn['icp']`에 씀 (선택 단계, 뽑았던 값은 `icp_fill.sampled`) |
 | `compare.py` | 캡처 여러 개에 ICP를 돌려 잔차를 학습 분포(config `icp_xyz_mm`·`icp_rot_deg`)와 같은 지표로 비교, `icp_report.md` |
+| `compare_synth.py` | 렌더(Isaac) 캡처마다 같은 시나리오 합성 캡처(노이즈 없음·있음)를 만들어 ICP 결과를 짝지어 비교, `pair_report.md` ([실험 20261217-render-icp](../docs/experiments/20261217-render-icp.md)) |
 | `config/cell_camera.yaml` | 합성 카메라 배치·내부 값·노이즈 (모두 가정치) |
 
 ## 쓰는 법
@@ -46,6 +47,7 @@ python -m seam_path.synth --family butt_v --n 20 --exp $E                 # 합�
 python -m seam_path.compare --exp $E                                        # captures/, depth/fixed/ 아래 모두 → icp/icp_report.md
 python -m seam_path.compare --synthetic 20 --exp $E                         # 합성을 바로 만들어 비교 (네 군)
 python -m seam_path.compare --captures <Isaac 캡처 폴더> --out <폴더>        # Isaac 렌더 캡처 (receiver --exp면 <실험>/depth/fixed/, 위 --exp가 같이 읽음)
+python -m seam_path.compare_synth --captures <Isaac 캡처 폴더> --exp $E --jobs 4   # 같은 시나리오 합성과 짝 비교 → icp/pair_report.md
 ```
 
 학습 데이터의 ICP 잔차를 이 모듈로 채우기 (make_scenarios 다음, run_batch 전):
