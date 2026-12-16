@@ -188,20 +188,27 @@ def test_rig_waits_for_render(tmp_path, monkeypatch):
     logs = []
     rig = DepthRig(stage, T_wb, str(tmp_path), None, dc.FIXED, settle_steps=1, extra_renders=2, log=logs.append)
     assert rep.calls['capture_on_play'] == [False]
+    seen = []
+    world_v = types.SimpleNamespace(render=lambda: seen.append(
+        UsdGeom.Imageable(stage.GetPrimAtPath('/World/indy')).ComputeVisibility()))
+    rig._grab(world_v, 'fixed', hide_robot=True)      # 앞 렌더 때 이미 숨겨져 있어야 렌더러가 숨긴 장면을 찍는다
+    assert seen == [UsdGeom.Tokens.invisible] * 2
+    rep.calls['step'].clear()
     depth, T, _, _ = rig._grab(world, 'fixed')
-    assert depth.shape == (dc.FIXED['height'], dc.FIXED['width']) and not renders
-    assert rep.calls['step'] == [dict(rt_subframes=3, delta_time=0.0, pause_timeline=False, wait_for_render=True)]
+    # 앞 렌더 2번(숨기기 등 USD 변경 넘김) 뒤 렌더 완료를 기다리는 step 한 번
+    assert depth.shape == (dc.FIXED['height'], dc.FIXED['width']) and len(renders) == 2
+    assert rep.calls['step'] == [dict(rt_subframes=1, delta_time=0.0, pause_timeline=False, wait_for_render=True)]
 
     STEP_FAILS.append(1)
     rig2 = DepthRig(stage, T_wb, str(tmp_path), None, dc.FIXED, settle_steps=1, extra_renders=2, log=logs.append)
     depth, T, _, _ = rig2._grab(world, 'fixed')
-    assert depth.shape == (dc.FIXED['height'], dc.FIXED['width']) and len(renders) == 3 and not rig2.sync
+    assert depth.shape == (dc.FIXED['height'], dc.FIXED['width']) and len(renders) == 2 + 2 + 3 and not rig2.sync
     assert any('world.render() 반복' in m for m in logs) and rep.calls['capture_on_play'][-1] is True
     rig2._grab(world, 'fixed')                    # 한 번 실패하면 다시 시도하지 않음
-    assert len(rep.calls['step']) == 2 and len(renders) == 6
+    assert len(rep.calls['step']) == 2 and len(renders) == 10
     STEP_FAILS.clear()
 
     rig3 = DepthRig(stage, T_wb, str(tmp_path), None, dc.FIXED, settle_steps=1, extra_renders=2, sync=False,
                     log=logs.append)
     rig3._grab(world, 'fixed')                    # 예전 방식 (--depth-render-defaults)
-    assert len(rep.calls['step']) == 2 and len(renders) == 9
+    assert len(rep.calls['step']) == 2 and len(renders) == 13
