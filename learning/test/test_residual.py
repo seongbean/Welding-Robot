@@ -118,7 +118,8 @@ def test_train_and_experiment_pipeline(tmp_path, monkeypatch):
     write_batch(X / 'batch')
     exp_main(['--exp', '20990101-res', '--policy', 'rule', '--base-tag', '', '--train-pick', '1', '--val-pick', '1',
               '--test-pick', '1', '--sizes', '2', '--seeds', '0', '--op-sizes', '2', '--judge-sizes', '2',
-              '--op-residual-off', '3,0',
+              '--op-residual-off', '3,0', '--latency-device', 'cpu', '--latency-calls', '12', '--latency-warmup', '2',
+              '--latency-period', '0.01',
               '--jobs', '1', '--steps-scale', '0.002'])
     assert (X / 'runs' / 'diffusion_n2_s0' / 'residual.pt').exists()
     log = json.loads((X / 'runs' / 'act_n2_s0' / 'train_log.json').read_text(encoding='utf-8'))
@@ -130,8 +131,11 @@ def test_train_and_experiment_pipeline(tmp_path, monkeypatch):
     assert meta0['residual_off_s'] == 0 and meta0['residual']['model'] == 'act'
     summary = json.loads((X / 'residual_summary.json').read_text(encoding='utf-8'))
     assert 'diffusion_n2' in summary['verdict']
+    lat = json.loads((X / 'runs' / 'diffusion_n2_s0' / 'latency_cpu.json').read_text(encoding='utf-8'))
+    assert lat['n'] == 12 and lat['device'] == 'cpu' and lat['p99_ms'] > 0
+    assert summary['verdict']['diffusion_n2']['p99_ms'] == lat['p99_ms']
     text = (X / 'report.md').read_text(encoding='utf-8')
-    assert 'R4 Diffusion' in text and '시험 B' in text
+    assert 'R4 Diffusion' in text and '시험 B' in text and '제어 장치 추론 시간' in text
     _, scn, meta = load_episode(str(next((X / 'runs' / 'R0' / 'test_B').glob('*.npz'))))
     assert not np.allclose(meta['cam_bias'], [0, 0.5e-3, np.radians(1.0), 0])     # 에피소드별 치우침이 더해짐
     # 이미 있는 결과는 건너뜀

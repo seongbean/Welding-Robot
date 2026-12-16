@@ -14,7 +14,8 @@ docs/residual-imitation.md "구현 순서" 4와 "안전 제한" 1~3의 구현이
 합계 한도·변화율·초기화 뒤 끄기(안전 제한 4~6)는 SharedDriver가 맡는다.
 
 반환 dict: c (적용할 잔차 4축), gate (확률), spread (축별 퍼짐, diffusion 아니면 nan), pre (게이트·퍼짐 전 값).
-timings: 호출마다 걸린 시간 [s] (추론 p99 확인용).
+timings: 호출마다 걸린 시간 [s] (추론 p99 확인용). 입력을 장치로 옮기고 결과를 CPU로 가져오는 시간(동기화)까지 포함.
+device: 'cpu'(기본), 'cuda', 'auto'(CUDA 있으면 cuda). diffusion 난수는 장치마다 달라 샘플이 CPU와 같지 않다.
 
 residual_stats(rows, scn): 공유 제어 기록에서 잔차가 한 일 요약 (헛보정·해로운 보정 비율, 평균 출력).
 replay(rows, scn, residual): 작업자 없는 기록(R0)을 잔차를 켠 것처럼 다시 계산. 잔차는 자기 관측을 바꾸지
@@ -41,19 +42,21 @@ class ResidualPolicy:
     def __init__(self, path: str, gate: bool = True, spread: bool = True, seed: int = 0,
                  ensemble_m: float = 0.1, n_exec: int | None = None, samples: int = 8, ddim_steps: int = 10,
                  gate_on: float = 0.6, gate_off: float = 0.4, ramp_s: float = 1.0,
-                 spread_lo=(0.5, 0.5, 1.0, 1.0), spread_hi=(1.0, 1.0, 2.0, 2.0), threads: int | None = None):
+                 spread_lo=(0.5, 0.5, 1.0, 1.0), spread_hi=(1.0, 1.0, 2.0, 2.0), threads: int | None = None,
+                 device: str = 'cpu'):
         import torch
 
         from .residual_nets import build
         if threads:
             torch.set_num_threads(threads)
         self.torch = torch
+        self.device = resolve_device(device)
         ck = torch.load(path, map_location='cpu', weights_only=False)
         self.path = path
         self.cfg = ck['cfg']
         self.net = build(self.cfg)
         self.net.load_state_dict(ck.get('ema_state') or ck['state'])
-        self.net.eval()
+        self.net.to(self.device).eval()
         self.idx = np.array([OBS_NAMES.index(n) for n in self.cfg['obs_names']])
         self.mu, self.sd = np.asarray(ck['mu'], dtype=np.float32), np.asarray(ck['sd'], dtype=np.float32)
         self.limit = np.asarray(self.cfg.get('limit', HUMAN_LIMIT), dtype=float)
@@ -74,7 +77,8 @@ class ResidualPolicy:
         return {'path': self.path, 'model': self.model, 'H': self.H, 'n_exec': self.n_exec, 'samples': self.samples,
                 'ddim_steps': self.ddim_steps, 'ensemble_m': self.m, 'gate': self.use_gate, 'gate_on': self.gate_on,
                 'gate_off': self.gate_off, 'spread': self.use_spread, 'spread_lo': self.spread_lo.tolist(),
-                'spread_hi': self.spread_hi.tolist(), 'limit': self.limit.tolist(), 'seed': self.seed}
+                'spread_hi': self.spread_hi.tolist(), 'limit': self.limit.tolist(), 'seed': self.seed,
+                'device': self.device}
 
     def reset(self) -> None:
         self.k = 0                                     # reset 뒤 주기 번호
@@ -85,7 +89,7 @@ class ResidualPolicy:
         self.spread = np.full(4, np.nan)
         self.on = False
         self.scale = 0.0
-        self.gen = self.torch.Generator().manual_seed(self.seed)
+        self.gen = self.torch.Generator(device=self.device).manual_seed(self.seed)
 
     def _x(self, obs, base_c) -> np.ndarray:
         from .train_residual import normalize
@@ -110,11 +114,11 @@ class ResidualPolicy:
             self.prev_x = x
         xs = np.stack([self.prev_x, x])[-self.n_obs:] if self.n_obs > 1 else x[None]
         self.prev_x = x
-        X = torch.as_tensor(xs)[None]
+        X = torch.as_tensor(xs)[None].to(self.device)
         if self.model == 'diffusion':
             if self.plan is None or self.k - self.plan_k >= self.n_exec:
                 S, logit = self.net.predict(X, samples=self.samples, steps=self.ddim_steps, generator=self.gen)
-                S = S[0].numpy()
+                S = S[0].cpu().numpy()
                 self.plan = self._pick(S)
                 self.plan_k = self.k
                 self.spread = S[:, :self.n_exec].std(0).mean(0) * self.limit
@@ -123,7 +127,7 @@ class ResidualPolicy:
         else:
             Y, logit = self.net.predict(X)
             self.p = float(torch.sigmoid(logit)[0])
-            chunk = Y[0, 0].numpy()
+            chunk = Y[0, 0].cpu().numpy()
             if self.H == 1:
                 y = chunk[0]
             else:
@@ -150,6 +154,22 @@ class ResidualPolicy:
         self.k += 1
         self.timings.append(time.perf_counter() - t0)
         return {'c': c, 'gate': self.p, 'spread': self.spread.copy(), 'pre': pre}
+
+
+def resolve_device(device: str | None) -> str:
+    """'auto' → CUDA가 있으면 'cuda', 없으면 'cpu'. 그 밖의 값은 그대로."""
+    import torch
+    if not device or device == 'auto':
+        return 'cuda' if torch.cuda.is_available() else 'cpu'
+    return device
+
+
+def device_name(device: str) -> str:
+    import torch
+    if device.startswith('cuda') and torch.cuda.is_available():
+        return torch.cuda.get_device_name(torch.device(device))
+    import platform
+    return f'CPU ({platform.processor() or platform.machine()})'
 
 
 def timing_summary(timings) -> dict:

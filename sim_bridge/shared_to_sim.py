@@ -252,6 +252,7 @@ def main(argv=None):
     ap.add_argument('--residual', help='잔차 모델 residual.pt (learning/train_residual.py)')
     ap.add_argument('--no-gate', action='store_true', help='잔차 게이트를 쓰지 않음 (늘 켬)')
     ap.add_argument('--no-spread', action='store_true', help='Diffusion 퍼짐 축소를 쓰지 않음')
+    ap.add_argument('--residual-device', default='cpu', help='잔차 모델을 돌릴 장치 (cpu, cuda, auto)')
     ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     from seam_path import runtime as seam_runtime
@@ -295,7 +296,8 @@ def main(argv=None):
     residual = None
     if args.residual:
         from learning.residual_policy import ResidualPolicy
-        residual = ResidualPolicy(args.residual, gate=not args.no_gate, spread=not args.no_spread)
+        residual = ResidualPolicy(args.residual, gate=not args.no_gate, spread=not args.no_spread,
+                                  device=args.residual_device)
     stepper = build_stepper(args.follower_config, args.follower_urdf)
     link = SimLink(args.listen, args.send, stepper.kin.nq)
     keys = Keys()

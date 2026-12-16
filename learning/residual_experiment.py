@@ -25,10 +25,14 @@ docs/residual-imitation.md "평가 계획"과 Claude Doc "잔차 모델이 학�
    - 시험 A 작업자 있음: 잔차를 켜고 가상 작업자가 다시 개입하는 닫힌 루프 (--op-sizes × --op-seeds만, 오래 걸림)
      → runs/<run>/test_A_op/ (기록, eval_shared.json). --op-residual-off 3,0이면 초기화 버튼 뒤 잔차를 끄지 않는
      변형도 돈다 (→ test_A_op_off0/).
-4. report: <실험>/report.md, <실험>/residual_summary.json. 오차는 명령 기준 RMS (운동학이라 측정과 같음).
+4. latency: 제어 장치에서 잔차 한 번 부르는 시간. --judge-sizes × 첫 시드 모델을 --latency-device(기본 auto =
+   CUDA 있으면 GPU)에 올려 R0 시험 A 관측을 10 Hz 주기(--latency-period)로 --latency-calls번 넣는다 (앞
+   --latency-warmup번은 버림). 입력 복사·결과 동기화 포함. → runs/<run>/latency_<cuda|cpu>.json
+5. report: <실험>/report.md, <실험>/residual_summary.json. 오차는 명령 기준 RMS (운동학이라 측정과 같음).
    채택 판단 (docs/residual-imitation.md "채택 기준"): --judge-sizes 크기에서 R2~R4가 R1보다
    (가) 높이·작업각 남은 오차 평균 10% 이상 감소 또는 (나) 작업자 쥔 시간 20% 이상 감소, 헛보정이 늘지 않음
-   (R1 + 1%p 이내), 추론 p99 20 ms 이하.
+   (R1 + 1%p 이내), 제어 장치 추론 p99 20 ms 이하 (latency 결과, 없으면 eval의 CPU 1스레드 p99).
+   CPU 1스레드 p99는 GPU 없는 장치용 참고로 따로 적는다.
 """
 from __future__ import annotations
 
@@ -51,6 +55,7 @@ from .features import load_episode
 from .policy_driver import as_cmd
 
 MODELS = ('mlp', 'chunk_mlp', 'act', 'diffusion')
+P99_MS = 20.0     # 추론 예산: 10 Hz 주기의 5분의 1, 제어 장치에서 (docs/residual-imitation.md "추론 예산")
 R_NAME = {'mlp': 'R1 MLP', 'chunk_mlp': 'R2 묶음 MLP', 'act': 'R3 ACT', 'diffusion': 'R4 Diffusion'}
 FAMILIES = ('fillet_t', 'fillet_corner', 'butt_v', 'pipe_girth')
 
@@ -148,6 +153,54 @@ def _init_worker():
         pass
 
 
+# ---------------------------------------------------------------- 제어 장치 추론 시간
+
+def latency_tag(device: str) -> str:
+    return 'cuda' if device.startswith('cuda') else 'cpu'
+
+
+def latency_bench(residual: str, r0_dir: str, device: str = 'auto', calls: int = 600, warmup: int = 20,
+                  period: float = 0.1) -> dict:
+    """잔차 모델을 device에 올리고 R0 기록의 정책 주기 관측을 차례로 넣어 한 번 부르는 시간을 잰다.
+    period > 0이면 실제 제어처럼 그 주기에 맞춰 부른다 (쉬는 동안 GPU 클럭이 내려가는 효과까지 포함).
+    에피소드가 바뀌면 reset(). 앞 warmup번(첫 호출 준비 시간)은 버린다."""
+    import platform
+
+    import torch
+
+    from .residual_policy import ResidualPolicy, device_name, timing_summary
+    pol = ResidualPolicy(residual, threads=1, device=device)
+    files = sorted(p for p in glob.glob(os.path.join(r0_dir, '*.npz')) if not p.endswith('.failed.npz'))
+    if not files:
+        raise FileNotFoundError(f'R0 기록이 없음: {r0_dir}')
+    total = int(calls) + int(warmup)
+    k = 0
+    t_next = time.perf_counter()
+    while k < total:
+        for f in files:
+            rows, _, _ = load_episode(f)
+            obs, base = np.asarray(rows['obs']), np.asarray(rows['base_c'], dtype=float)
+            pol.reset()
+            for i in np.flatnonzero(np.asarray(rows['policy_tick']).astype(bool)):
+                if period > 0:
+                    t_next += period
+                    while (dt := t_next - time.perf_counter()) > 0:
+                        time.sleep(dt)
+                pol(obs[i], base[i])
+                k += 1
+                if k == warmup:
+                    pol.timings.clear()
+                if k >= total:
+                    break
+            if k >= total:
+                break
+    out = timing_summary(pol.timings)
+    out.update(device=pol.device, device_name=device_name(pol.device), torch=torch.__version__,
+               cpu=platform.processor(), warmup=int(warmup), period_s=float(period), residual=residual,
+               model=pol.model, samples=pol.samples, ddim_steps=pol.ddim_steps)
+    return out
+
+
 # ---------------------------------------------------------------- 보고서
 
 def load_json(p: str) -> dict | None:
@@ -182,6 +235,14 @@ def worse_frac(rows: list[dict], base: dict[str, dict], axes=('height', 'work'),
     return bad / n if n else float('nan')
 
 
+def summary_period(summary: dict) -> str:
+    for r in summary['runs'].values():
+        for v in r.get('latency', {}).values():
+            p = v.get('period_s', 0)
+            return f'{1 / p:.0f} Hz' if p else '쉬지 않고 연달아'
+    return '-'
+
+
 def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, args_desc: str,
                  op_offs=(3.0,)) -> tuple[str, dict]:
     runs = os.path.join(X, 'runs')
@@ -200,14 +261,17 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
                 A, B = load_json(os.path.join(d, 'replay_test_A.json')), load_json(os.path.join(d, 'replay_test_B.json'))
                 ops = {op_dir(v): g_all(load_json(os.path.join(d, op_dir(v), 'eval_shared.json'))) for v in op_offs}
                 tl = load_json(os.path.join(d, 'train_log.json')) or {}
+                lat = {t: load_json(os.path.join(d, f'latency_{t}.json')) for t in ('cuda', 'cpu')}
                 summary['runs'][name] = {
+                    'latency': {t: v for t, v in lat.items() if v},
                     'model': m, 'n': n, 'seed': s, 'test_A': g_all(A), 'test_B': g_all(B),
                     'test_A_op': g_all(load_json(os.path.join(d, 'test_A_op', 'eval_shared.json'))), **ops,
                     'offline': tl.get('offline', {}), 'train_seconds': tl.get('train_seconds'),
                     'B_worse_frac': worse_frac((B or {}).get('episodes', []), base_B) if B else None}
     L = [f'# 잔차 비교 R0~R4 ({os.path.basename(X)})', '', args_desc, '',
          '오차는 명령 기준 RMS [mm, mm, deg, deg] (운동학), 괄호는 R0 대비 개선율. 헛보정 = 필요 보정이 기준(0.2 mm, 0.5°) 아래인데 잔차가 기준을 넘은 주기 비율, '
-         '해로움 = 잔차가 그 축을 기준 이상 나쁘게 만든 주기 비율. p99 = 잔차 한 번 부르는 데 걸린 CPU 시간(스레드 1개).', '']
+         '해로움 = 잔차가 그 축을 기준 이상 나쁘게 만든 주기 비율. p99 = 잔차 한 번 부르는 데 걸린 CPU 시간(스레드 1개, '
+         '연달아 부름, GPU 없는 장치용 참고). 채택 판단의 p99는 제어 장치(latency 단계) 값.', '']
 
     def err_cells(g: dict, ref: dict) -> str:
         out = []
@@ -310,10 +374,33 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
                      f'{np.mean([x["gate_acc"] for x in o]) * 100:.0f} | {ts:.0f} |')
     L.append('')
 
+    def judge_p99(names: list[str]) -> tuple[float, str]:
+        """제어 장치 p99 (latency 단계, GPU 우선). 없으면 eval의 CPU 1스레드 p99 최댓값."""
+        for t in ('cuda', 'cpu'):
+            v = [summary['runs'][k]['latency'][t] for k in names if t in summary['runs'][k]['latency']]
+            if v:
+                return float(max(x['p99_ms'] for x in v)), v[0].get('device_name') or t
+        return float(np.max(agg(names, 'test_A', 'res_p99_ms'))), 'CPU 1스레드 (eval)'
+
+    lat_rows = []
+    for m in models:
+        for n in judge_sizes:
+            for k in [run_name(m, n, s) for s in seeds if run_name(m, n, s) in summary['runs']]:
+                for t, v in summary['runs'][k]['latency'].items():
+                    lat_rows.append(f'| {R_NAME[m]} | {n} | {v.get("device_name", t)} | {v.get("n", 0)} | '
+                                    f'{v.get("p50_ms", float("nan")):.1f} | {v.get("p99_ms", float("nan")):.1f} | '
+                                    f'{v.get("max_ms", float("nan")):.1f} |')
+    if lat_rows:
+        L += ['## 제어 장치 추론 시간', '',
+              f'잔차 모델을 제어 장치에 올리고 R0 시험 A 관측을 {summary_period(summary)} 주기로 넣어 잰 한 번 부르는 시간 '
+              '(입력 복사·결과 동기화 포함, 첫 호출 준비 시간 제외). Diffusion은 4주기마다 한 번 샘플을 뽑으므로 p99가 그 시간.', '',
+              '| 모델 | 학습 수 | 장치 | 호출 수 | p50 ms | p99 ms | 최대 ms |',
+              '| --- | --- | --- | --- | --- | --- | --- |', *lat_rows, '']
+
     verdict = {}
     L += ['## 채택 판단 (R1 MLP 대비)', '',
-          '| 모델 | 학습 수 | 높이·작업각 오차 감소 | 쥔 시간 감소 | 헛보정 차 %p | p99 ms | 통과 |',
-          '| --- | --- | --- | --- | --- | --- | --- |']
+          '| 모델 | 학습 수 | 높이·작업각 오차 감소 | 쥔 시간 감소 | 헛보정 차 %p | CPU p99 ms (참고) | 제어 장치 p99 ms | 통과 |',
+          '| --- | --- | --- | --- | --- | --- | --- | --- |']
     for n in judge_sizes:
         ref = [run_name('mlp', n, s) for s in seeds if run_name('mlp', n, s) in summary['runs']]
         ref = [k for k in ref if summary['runs'][k]['test_A']]
@@ -334,13 +421,14 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
             opn = [k for k in names if summary['runs'][k]['test_A_op']]
             cred = (1 - np.mean(agg(opn, 'test_A_op', 'clutch_frac')) / rc) if opn and rc > 0 else float('nan')
             fd = (np.mean(agg(names, 'test_A', 'res_false_frac')) - rf) * 100
-            p99 = float(np.max(agg(names, 'test_A', 'res_p99_ms')))
-            ok = bool((red >= 0.10 or (math.isfinite(cred) and cred >= 0.20)) and fd <= 1.0 and p99 <= 20.0)
+            p99_cpu = float(np.max(agg(names, 'test_A', 'res_p99_ms')))
+            p99, dev = judge_p99(names)
+            ok = bool((red >= 0.10 or (math.isfinite(cred) and cred >= 0.20)) and fd <= 1.0 and p99 <= P99_MS)
             verdict[f'{m}_n{n}'] = {'err_reduction': red, 'clutch_reduction': cred, 'false_diff_pp': fd, 'p99_ms': p99,
-                                    'pass': ok}
+                                    'p99_device': dev, 'p99_cpu_ms': p99_cpu, 'pass': ok}
             L.append(f'| {R_NAME[m]} | {n} | {red * 100:+.0f}% | '
                      + (f'{cred * 100:+.0f}%' if math.isfinite(cred) else '-')
-                     + f' | {fd:+.1f} | {p99:.1f} | {"예" if ok else "아니요"} |')
+                     + f' | {fd:+.1f} | {p99_cpu:.1f} | {p99:.1f} ({dev}) | {"예" if ok else "아니요"} |')
     summary['verdict'] = verdict
     L.append('')
     return '\n'.join(L), summary
@@ -355,7 +443,7 @@ def main(argv=None):
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--stage', default='all', help='data,train,eval,report 중 쉼표로 (기본 all)')
+    ap.add_argument('--stage', default='all', help='data,train,eval,latency,report 중 쉼표로 (기본 all)')
     ap.add_argument('--policy', help='기본 정책 (기본 <실험>/runs/base-v1/policy.pt)')
     ap.add_argument('--base-tag', default='base-v1', help="고정 기본 정책 이름 (''이면 확인 안 함)")
     ap.add_argument('--scenarios', help='시나리오 폴더 (기본 <실험>/batch)')
@@ -376,6 +464,10 @@ def main(argv=None):
     ap.add_argument('--jobs', type=int, default=8, help='에피소드 병렬 프로세스 수')
     ap.add_argument('--train-jobs', type=int, default=1, help='동시에 학습할 모델 수 (GPU면 1)')
     ap.add_argument('--device', default='auto')
+    ap.add_argument('--latency-device', default='auto', help='추론 시간을 잴 제어 장치 (auto = CUDA 있으면 cuda, cpu)')
+    ap.add_argument('--latency-calls', type=int, default=600, help='잴 호출 수 (기본 600 = 10 Hz로 1분)')
+    ap.add_argument('--latency-warmup', type=int, default=20)
+    ap.add_argument('--latency-period', type=float, default=0.1, help='호출 주기 [s] (0이면 연달아)')
     ap.add_argument('--steps-scale', type=float, default=1.0, help='학습 단계 배율 (시험용으로 줄일 때)')
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
@@ -384,7 +476,7 @@ def main(argv=None):
     X = str(paths.exp_dir(args.exp))
     policy = args.policy or os.path.join(X, 'runs', 'base-v1', 'policy.pt')
     scen = args.scenarios or os.path.join(X, 'batch')
-    stages = {'data', 'train', 'eval', 'report'} if args.stage == 'all' else set(args.stage.split(','))
+    stages = {'data', 'train', 'eval', 'latency', 'report'} if args.stage == 'all' else set(args.stage.split(','))
     models = [m for m in args.models.split(',') if m]
     sizes, seeds = ints(args.sizes), ints(args.seeds)
     op_sizes, op_seeds, judge = ints(args.op_sizes), ints(args.op_seeds), ints(args.judge_sizes)
@@ -482,6 +574,24 @@ def main(argv=None):
                                       '--residual', rp, '--residual-off', f'{v:g}', '--out', os.path.join(d, op_dir(v))],
                                os.path.join(logs, 'eval.log'))
         print(f'eval 끝 ({time.time() - t0:.0f} s)', flush=True)
+
+    if 'latency' in stages:
+        from .residual_policy import resolve_device
+        dev = resolve_device(args.latency_device)
+        r0a = os.path.join(runs, 'R0', 'test_A')
+        for n in judge:
+            for m in models:
+                d = os.path.join(runs, run_name(m, n, seeds[0]))
+                rp = os.path.join(d, 'residual.pt')
+                p = os.path.join(d, f'latency_{latency_tag(dev)}.json')
+                if not os.path.isfile(rp) or (os.path.isfile(p) and os.path.getmtime(p) > os.path.getmtime(rp)):
+                    continue
+                res = latency_bench(rp, r0a, dev, args.latency_calls, args.latency_warmup, args.latency_period)
+                with open(p, 'w', encoding='utf-8') as f:
+                    json.dump(res, f, ensure_ascii=False, indent=1)
+                print(f'  {run_name(m, n, seeds[0])} 추론 ({res["device_name"]}): p50 {res["p50_ms"]:.1f} ms, '
+                      f'p99 {res["p99_ms"]:.1f} ms', flush=True)
+        print(f'latency 끝 ({time.time() - t0:.0f} s)', flush=True)
 
     if 'report' in stages:
         desc = (f'기본 정책 {args.base_tag}, 고정 치우침 {args.cam_bias} [mm, mm, deg, deg], 작업자 {args.operator}, '
