@@ -45,8 +45,11 @@ def make_weld(kind: str, policy, model: PartErrorModel, sensor_seed: int):
 
 
 def run_episode(scn: dict, weld: str = 'expert', policy=None, sensor_seed: int = 0, faults=(), resume_after=1.0,
-                cfg: CycleConfig | None = None, dt: float = 0.01) -> tuple[Recorder, CycleDriver]:
+                cfg: CycleConfig | None = None, dt: float = 0.01, seam=None, name: str = '') -> tuple[Recorder, CycleDriver]:
+    """seam: seam_path.runtime.SeamPathSource면 추정 경로를 이음매 경로 모듈로 (name = 시나리오 이름)."""
     model = PartErrorModel(scn)
+    if seam is not None:
+        seam.apply(model, name)
     drv = CycleDriver(model, make_weld(weld, policy, model, sensor_seed), cfg=cfg,
                       inputs=AutoInputs(resume_after), faults=FaultPlan.from_specs(faults))
     rec = Recorder()
@@ -98,7 +101,8 @@ def _job(job: dict) -> dict:
         policy = _WORKER[job['weld']]
     t0 = time.time()
     cfg = CycleConfig.load(job['cycle_config'], **job['set'])
-    rec, drv = run_episode(job['scn'], job['weld'], policy, job['sensor_seed'], job['inject'], job['resume_after'], cfg)
+    rec, drv = run_episode(job['scn'], job['weld'], policy, job['sensor_seed'], job['inject'], job['resume_after'], cfg,
+                           seam=job.get('seam'), name=job['name'])
     path = os.path.join(job['out'], job['name'] + ('.npz' if drv.result == 'done' else '.failed.npz'))
     rec.save(path, job['scn'], result=drv.result, runner='kinematic_cycle', weld=job['weld'],
              sensor_seed=job['sensor_seed'], cycle=drv.summary())
@@ -158,8 +162,11 @@ def main(argv=None):
     ap.add_argument('--run', help='결과 폴더 이름 (기본: expert, rule 또는 정책 폴더 이름)')
     ap.add_argument('--out', help='출력 폴더 (기본: --exp면 <실험>/runs/<run>/cycle_kin, 아니면 outputs/scratch/cycle_kin/<run>)')
     ap.add_argument('--jobs', type=int, default=1)
+    from seam_path import runtime as seam_runtime
+    seam_runtime.add_args(ap)
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    seam = seam_runtime.from_args(args)
 
     overrides = {}
     for kv in args.set:
@@ -187,11 +194,13 @@ def main(argv=None):
         todo = select(args.scenarios, args.split, args.only, args.per_family, args.limit)
     resume = None if args.resume_after < 0 else args.resume_after
     meta = {'weld': args.weld, 'weld_sha256': digest, 'weld_tag': tag, 'inject': args.inject, 'resume_after': resume,
-            'cycle_config': CycleConfig.load(args.cycle_config, **overrides).as_dict()}
+            'cycle_config': CycleConfig.load(args.cycle_config, **overrides).as_dict(),
+            'seam_path': seam.config() if seam else 'scenario'}
     paths.record_stage(args.exp, 'weld_cycle.run_kinematic', scenarios=args.scenarios, split=args.split, only=args.only,
                        per_family=args.per_family, limit=args.limit, out=out, n=len(todo), **meta)
     jobs = [{'weld': args.weld, 'scn': scn, 'name': name, 'out': out, 'sensor_seed': sensor_seed(name),
-             'inject': args.inject, 'resume_after': resume, 'cycle_config': args.cycle_config, 'set': overrides}
+             'inject': args.inject, 'resume_after': resume, 'cycle_config': args.cycle_config, 'set': overrides,
+             'seam': seam}
             for name, scn in todo]
     print(f'시나리오 {len(jobs)}개, 용접 {args.weld}, 고장 {args.inject or "없음"} → {os.path.abspath(out)}', flush=True)
     rows = []

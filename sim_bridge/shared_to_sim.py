@@ -248,8 +248,11 @@ def main(argv=None):
     ap.add_argument('--max-time', type=float, default=900.0, help='에피소드 하나의 최대 실제 시간 [s]')
     ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
+    from seam_path import runtime as seam_runtime
+    seam_runtime.add_args(ap, isaac=True)
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    seam = seam_runtime.from_args(args)
     if not args.mock and not args.port:
         ap.error('--port 또는 --mock 중 하나가 필요합니다')
     if not args.scenarios:
@@ -275,7 +278,7 @@ def main(argv=None):
                        limit=args.limit, out=out, leader='mock' if args.mock else args.port, clutch=args.clutch,
                        human=human_cfg, follower_urdf=args.follower_urdf,
                        follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
-                       full_cycle=args.full_cycle, inject=args.inject)
+                       full_cycle=args.full_cycle, inject=args.inject, seam_path=seam.config() if seam else 'scenario')
     if not todo:
         return 0
 
@@ -344,11 +347,11 @@ def main(argv=None):
             rec, scn_out, result = run_episode(
                 link, stepper, scn, scn_path, home_q=home, sensor_seed=seed, reset_id=base_id + k,
                 max_time=args.max_time, log=log, wait_start=start, make_driver=make_driver,
-                full_cycle=args.full_cycle)
+                full_cycle=args.full_cycle, seam_path=seam)
             if state.get('quit'):
                 quit_all = True
             print(f'\n  결과 {result}, {len(rec)} 주기, {time.time() - t1:.0f} s')
-            if len(rec) and result not in ('reach', 'place'):
+            if len(rec) and result not in ('reach', 'place', 'scan'):
                 stamp = time.strftime('%Y%m%d-%H%M%S')
                 path = os.path.join(out, f'{name}__{stamp}' + ('.npz' if result == 'done' else '.failed.npz'))
                 extra = ({'runner': 'isaac_shared_cycle', 'cycle': cyc['drv'].summary()} if 'drv' in cyc

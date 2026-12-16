@@ -72,10 +72,13 @@ def name_seed(name: str, seed: int = 0) -> int:
 
 
 def run_episode(policy, scn: dict, human_cfg: dict, operator='standard', sensor_seed: int = 0,
-                op_seed: int = 0, residual=None, dt: float = 0.01) -> tuple[Recorder, str, dict]:
+                op_seed: int = 0, residual=None, dt: float = 0.01, seam=None, name: str = '') -> tuple[Recorder, str, dict]:
     """운동학 공유 제어 한 에피소드. operator: 성격 이름(make_style), OperatorStyle, 또는 'none'.
+    seam: seam_path.runtime.SeamPathSource면 추정 경로를 이음매 경로 모듈로 (name = 시나리오 이름).
     반환: (기록, 'done' 또는 'timeout', 작업자 설정)."""
     model = PartErrorModel(scn)
+    if seam is not None:
+        seam.apply(model, name)
     expert = ScriptedExpert(model, default_home_pose(), weld_only=True)
     human = HumanCorrection(**human_cfg)
     if operator == 'none':
@@ -119,7 +122,7 @@ def _job(job: dict) -> dict:
     scn = job['scn']
     t0 = time.time()
     rec, result, op_cfg = run_episode(_WORKER[path], scn, job['human'], job['operator'], job['sensor_seed'],
-                                      job['op_seed'])
+                                      job['op_seed'], seam=job.get('seam'), name=job['name'])
     out = os.path.join(job['out'], job['name'] + ('.npz' if result == 'done' else '.failed.npz'))
     rec.save(out, scn, result=result, runner='kinematic_shared', policy=path, policy_sha256=job['sha256'],
              policy_tag=job['tag'], residual=None, sensor_seed=job['sensor_seed'], operator=op_cfg,
@@ -222,8 +225,11 @@ def main(argv=None):
     ap.add_argument('--jobs', type=int, default=1, help='병렬 프로세스 수')
     ap.add_argument('--overwrite', action='store_true', help='이미 있는 기록도 다시 만든다')
     ap.add_argument('--report-only', action='store_true', help='실행 없이 --out의 기록으로 요약만')
+    from seam_path import runtime as seam_runtime
+    seam_runtime.add_args(ap)
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    seam = seam_runtime.from_args(args)
     if args.report_only:
         if not args.out:
             ap.error('--report-only에는 --out이 필요합니다')
@@ -250,7 +256,7 @@ def main(argv=None):
     paths.record_stage(args.exp, 'shared_kinematic', policy=args.policy, policy_sha256=digest, policy_tag=tag,
                        scenarios=args.scenarios, split=args.split, only=args.only, per_family=args.per_family,
                        limit=args.limit, cam_bias=args.cam_bias, operator=args.operator, seed=args.seed, human=human,
-                       out=out, n=len(todo))
+                       out=out, n=len(todo), seam_path=seam.config() if seam else 'scenario')
     jobs = []
     for name, scn in todo:
         if args.cam_bias is not None:
@@ -260,7 +266,7 @@ def main(argv=None):
             continue
         jobs.append({'policy': args.policy, 'sha256': digest, 'tag': tag, 'scn': scn, 'name': name, 'out': out,
                      'human': human, 'operator': args.operator, 'sensor_seed': name_seed(name),
-                     'op_seed': name_seed(name, args.seed + 1)})
+                     'op_seed': name_seed(name, args.seed + 1), 'seam': seam})
     print(f'시나리오 {len(todo)}개 (나눔 {args.split}), 새로 돌릴 것 {len(jobs)}개, 작업자 {args.operator}, '
           f'카메라 보정 오차 {args.cam_bias or "시나리오 값"} → {os.path.abspath(out)}', flush=True)
     t0 = time.time()

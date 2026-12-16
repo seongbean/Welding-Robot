@@ -141,10 +141,12 @@ def truth(model: PartErrorModel, s: float) -> np.ndarray:
 
 
 def closed_loop(policy, scn: dict, sensor_seed: int = 0, dt: float = 0.01, fps: int = FPS,
-                start_zone_mm: float = 30.0) -> dict:
+                start_zone_mm: float = 30.0, seam=None, name: str = '') -> dict:
     """운동학 닫힌 루프 한 에피소드. 정책 cfg의 prescan이 참이면(그렇게 변환한 데이터로 학습) 용접 전 시작 구간
-    스캔으로 버퍼를 먼저 채운다. 높이 오차는 시작 구간(처음 start_zone_mm)과 나머지로도 나눠 낸다."""
+    스캔으로 버퍼를 먼저 채운다. 높이 오차는 시작 구간(처음 start_zone_mm)과 나머지로도 나눠 낸다.
+    seam: seam_path.runtime.SeamPathSource면 추정 경로를 이음매 경로 모듈로 계산한다 (name = 시나리오 이름, 합성 난수·캡처 찾기)."""
     model = PartErrorModel(scn)
+    seam_info = seam.apply(model, name) if seam is not None else None
     ex = scn['expert']
     epi = scn.get('episode', {})
     mode = epi.get('mode', 'weave')
@@ -199,6 +201,8 @@ def closed_loop(policy, scn: dict, sensor_seed: int = 0, dt: float = 0.01, fps: 
     out['height_sq_start'] = float(np.sum(err[start, 1] ** 2))      # 시작 구간 높이 제곱오차 합 (나눔 요약용)
     out['height_sq_rest'] = float(np.sum(err[~start, 1] ** 2))
     out['n_start'], out['n_rest'] = int(start.sum()), int((~start).sum())
+    if seam_info:
+        out['seam_path'] = {k: seam_info[k] for k in ('mode', 'capture', 'icp', 'metrics', 'gap_mm', 'local_rms_mm')}
     return out
 
 
@@ -207,7 +211,8 @@ _WORKER_POLICY: dict = {}
 
 def _closed_loop_job(job: tuple) -> dict:
     """프로세스 하나에서 닫힌 루프 한 에피소드 (정책은 프로세스마다 한 번만 불러옴)."""
-    policy_path, ep_path, seed = job
+    policy_path, ep_path, seed = job[:3]
+    seam = job[3] if len(job) > 3 else None
     if policy_path not in _WORKER_POLICY:
         if policy_path not in RULES:
             import torch
@@ -215,7 +220,8 @@ def _closed_loop_job(job: tuple) -> dict:
         _WORKER_POLICY.clear()
         _WORKER_POLICY[policy_path] = load_policy(policy_path)
     _, scn, _ = load_episode(ep_path)
-    r = closed_loop(_WORKER_POLICY[policy_path], scn, sensor_seed=seed)
+    r = closed_loop(_WORKER_POLICY[policy_path], scn, sensor_seed=seed, seam=seam,
+                    name=os.path.splitext(os.path.basename(ep_path))[0])
     r['file'] = os.path.basename(ep_path)
     return r
 
@@ -255,10 +261,14 @@ def _find(episodes, name: str) -> str:
 
 
 def evaluate(policy_path: str, data: str, episodes, splits=('test',), verbose: bool = True,
-             jobs: int = 1, rule_dir: str = 'runs', families=None, name: str | None = None) -> dict:
+             jobs: int = 1, rule_dir: str = 'runs', families=None, name: str | None = None, seam=None) -> dict:
     """policy_path가 'rule' 또는 'rule-noprescan'이면 규칙 기준선을 평가하고 <rule_dir>/<이름>/eval.json에 쓴다.
     episodes: 에피소드 폴더 하나 또는 여러 개. families: 평가할 시편군 (None = 전부).
-    name을 주면 결과 파일이 eval_<name>.json (같은 정책을 여러 시험 묶음에서 볼 때)."""
+    name을 주면 결과 파일이 eval_<name>.json (같은 정책을 여러 시험 묶음에서 볼 때).
+    seam: seam_path.runtime.SeamPathSource면 닫힌 루프의 추정 경로를 이음매 경로 모듈로 계산한다
+    (열린 루프는 기록된 관측이라 그대로). name이 없으면 결과 파일은 eval_seam_<모드>.json."""
+    if seam is not None and seam.active and not name:
+        name = f'seam_{seam.mode}'
     pol = load_policy(policy_path)
     fr = load_frames(data)
     eps = [i for i, s in enumerate(fr['ep_split']) if s in splits and (not families or _family(fr, i) in families)]
@@ -271,9 +281,11 @@ def evaluate(policy_path: str, data: str, episodes, splits=('test',), verbose: b
            'train_families': pol.cfg.get('families', ['fillet_t']) if pol.cfg['model'] != 'rule' else [],
            'eval_families': sorted({_family(fr, e) for e in eps}),
            'open_loop': open_loop(pol, fr, eps, scenarios) if eps else {}}
+    if seam is not None:
+        res['seam_path'] = seam.config()
     if episodes:
         per_kind: dict[str, list] = {}
-        job_list = [(policy_path, _find(episodes, str(fr['ep_file'][e])), 1000 + e) for e in eps]
+        job_list = [(policy_path, _find(episodes, str(fr['ep_file'][e])), 1000 + e, seam) for e in eps]
         if jobs > 1:
             with ProcessPoolExecutor(jobs) as pool:
                 rows = list(pool.map(_closed_loop_job, job_list))
@@ -291,6 +303,9 @@ def evaluate(policy_path: str, data: str, episodes, splits=('test',), verbose: b
                     res['closed_loop'][f'fam_{fam}_{kind}'] = summarize(
                         [r for e, r in sel if str(fr['ep_kind'][e]) == kind])
         res['closed_loop_episodes'] = [r for v in per_kind.values() for r in v]
+        if seam is not None:
+            from seam_path.runtime import summarize as seam_summary
+            res['seam_path_residual'] = seam_summary([(_family(fr, e), r.get('seam_path')) for e, r in zip(eps, rows)])
     out_dir = os.path.join(rule_dir, policy_path) if policy_path in RULES else os.path.dirname(policy_path)
     os.makedirs(out_dir or '.', exist_ok=True)
     with open(os.path.join(out_dir, f'eval_{name}.json' if name else 'eval.json'), 'w', encoding='utf-8') as f:
@@ -308,6 +323,13 @@ def report(res: dict) -> None:
         print('  열린 루프 RMSE (보정 0):  ' + '  '.join(
             f'{n} {v["rmse"]:.3f}' + (f' ({v["zero_rmse"]:.3f})' if v['zero_rmse'] is not None else '')
             for n, v in res['open_loop'].items()))
+    if res.get('seam_path_residual'):
+        print(f'  추정 경로: 이음매 경로 모듈 ({res["seam_path"]["mode"]}), 실제 배치 대비 잔차 p95 '
+              '(좌우·높이·이음매 방향 mm, 작업각·진행각 deg)')
+        for fam, v in res['seam_path_residual'].items():
+            print(f'    {fam:<14}{v["n"]:>4}개  ' + '  '.join(f'{k} {v[k]["p95"]:.2f}' for k in
+                                                         ('lateral', 'height', 'along', 'work', 'travel'))
+                  + (f'  (ICP 수렴 안 함 {v["not_converged"]})' if v['not_converged'] else ''))
     if 'closed_loop' in res:
         print('  닫힌 루프 RMS: 정책 / 보정 0 (개선율)   좌우·높이 mm, 각도 deg')
         print(f'  {"강도":<8}{"개수":>4}{"완료":>6}' + ''.join(f'{n:>22}' for n in AXES)
@@ -340,8 +362,11 @@ def main(argv=None):
     ap.add_argument('--splits', default='test', help='평가할 나눔 (쉼표로, 예: test,val)')
     ap.add_argument('--jobs', type=int, default=1, help='닫힌 루프 병렬 프로세스 수')
     ap.add_argument('--rule-dir', help='규칙 기준선 결과 폴더 (<폴더>/rule/eval.json). 기본 outputs/scratch/runs, --exp면 <실험>/runs')
+    from seam_path import runtime as seam_runtime
+    seam_runtime.add_args(ap)
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    seam = seam_runtime.from_args(args)
     if args.exp:
         runs = paths.exp_dir(args.exp, 'runs')
         args.data = args.data or str(paths.exp_dir(args.exp, 'data'))
@@ -353,10 +378,11 @@ def main(argv=None):
     if not args.data:
         ap.error('--data가 필요합니다 (또는 --exp)')
     paths.record_stage(args.exp, 'evaluate', policies=args.policies, data=args.data, episodes=args.episodes,
-                       family=args.family, splits=args.splits, name=args.name)
+                       family=args.family, splits=args.splits, name=args.name,
+                       seam_path=seam.config() if seam else 'scenario')
     for p in args.policies:
         evaluate(p, args.data, args.episodes, tuple(args.splits.split(',')), jobs=args.jobs, rule_dir=args.rule_dir,
-                 families=args.family.split(',') if args.family else None, name=args.name)
+                 families=args.family.split(',') if args.family else None, name=args.name, seam=seam)
 
 
 if __name__ == '__main__':
