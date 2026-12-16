@@ -206,10 +206,39 @@ def hold_until_start(link: SimLink, stepper: FollowerStepper, scene: dict, reset
         link.send(q, scene=scene, ack=msg.get('seq'), reset_id=reset_id)
 
 
+def scan_fixed(link: SimLink, q_hold: np.ndarray, scene: dict, reset_id: int, folder: str, timeout: float = 60.0,
+               log=print) -> dict | None:
+    """receiver 고정 카메라 캡처를 받는다 (seam_path --seam-path capture).
+
+    receiver(--exp 또는 --depth-out)는 새 (시나리오, reset_id) 패킷을 받으면 몇 물리 스텝 뒤 로봇을 숨기고 고정 카메라를 찍어
+    <folder>/fixed/<시나리오 이름>_r<reset_id>.npz로 쓴다. 여기서는 reset_q 없이 이 reset_id로 장면 패킷만 보내
+    (receiver는 reset_id가 달라 관절 목표를 무시하고 로봇을 그대로 둔다) 그 파일이 생겨 읽힐 때까지 기다린다.
+    이어서 같은 reset_id로 place_robot을 하면 receiver는 같은 에피소드로 보고 다시 찍지 않는다. 시간 초과면 None."""
+    from seam_path.io import load_capture
+    stem = os.path.splitext(os.path.basename(scene['scenario']))[0]
+    path = os.path.join(folder, 'fixed', f'{stem}_r{reset_id}.npz')
+    t_end = time.monotonic() + timeout
+    t_send = 0.0
+    while time.monotonic() < t_end:
+        if time.monotonic() - t_send > 0.1:
+            link.send(q_hold, scene=scene, reset_id=reset_id)
+            t_send = time.monotonic()
+        link.recv_latest(0.05)                       # 실측은 버림 (쌓이지 않게)
+        if os.path.isfile(path):
+            try:
+                return load_capture(path)
+            except Exception:                        # 아직 쓰는 중 (zip이 덜 써짐): 조금 뒤 다시
+                time.sleep(0.2)
+    log(f'고정 카메라 캡처를 {timeout:.0f}초 안에 받지 못함: {path} '
+        '(receiver를 --exp 또는 --depth-out으로 띄웠는지, --no-fixed-cam이 아닌지, --seam-captures가 같은 폴더인지 확인)')
+    return None
+
+
 def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_path: str, *, home_q: np.ndarray,
                 use_scenario_pose: bool = False, sensor_seed: int = 0, reset_id: int = 1, max_time: float = 400.0,
-                log=print, make_driver=None, wait_start=None, full_cycle: bool = False) -> tuple[Recorder, dict, str]:
-    """에피소드 하나. 반환 (기록, 모재 배치가 반영된 시나리오, 결과: done | reach | place | ik_failed | timeout | stopped).
+                log=print, make_driver=None, wait_start=None, full_cycle: bool = False,
+                seam_path=None) -> tuple[Recorder, dict, str]:
+    """에피소드 하나. 반환 (기록, 모재 배치가 반영된 시나리오, 결과: done | reach | place | scan | ik_failed | timeout | stopped).
 
     make_driver(model, expert): 규칙 전문가 대신 토치 목표를 낼 구동기를 만든다 (policy_to_sim.py의 학습 정책).
     구동기는 step(dt, T_meas) → 전문가 step()과 같은 필드의 dict(+ 'extra': 기록에 더할 필드)와 done을 가진다.
@@ -218,13 +247,27 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
     'stop'을 돌려주면 시작하지 않고 결과 stopped. 구동기에 stopped가 참이면 결과도 stopped.
     full_cycle: 전체 사이클(weld_cycle.CycleDriver). 로봇을 시작 자세가 아니라 홈 자세에 놓고, 시작 트리거·접근·후퇴는
     구동기의 상태기계가 맡는다. 구동기에 on_status가 있으면 매 주기 IK 결과를 넘기고, IK 실패로 바로 끝내지 않는다
-    (상태기계가 아크를 끄고 일시정지). 구동기에 result가 있으면 그것이 결과다."""
+    (상태기계가 아크를 끄고 일시정지). 구동기에 result가 있으면 그것이 결과다.
+    seam_path: seam_path.runtime.SeamPathSource면 구동기를 만들기 전에 추정 경로를 이음매 경로 모듈로 계산한다
+    (capture 모드는 receiver 고정 카메라 캡처를 scan_fixed로 받음, 못 받으면 결과 scan). 없으면 시나리오 icp 그대로."""
     kin = stepper.kin
     model = PartErrorModel(scn)
     T_home = kin.fk(home_q).homogeneous
     if not use_scenario_pose:
         model.set_nominal(isaac_nominal(model, T_home))
     expert = ScriptedExpert(model, T_home, np.random.default_rng(sensor_seed))
+    if seam_path is not None and seam_path.active:
+        name = os.path.splitext(os.path.basename(scenario_path))[0]
+        cap = None
+        if seam_path.mode == 'capture':
+            scene0 = {'scenario': os.path.abspath(scenario_path), 's_arc': 0.0, 'T_nominal': model.scn['T_nominal'],
+                      'phase': 'scan'}
+            cap = scan_fixed(link, np.asarray(home_q, dtype=float), scene0, reset_id, seam_path.captures,
+                             seam_path.wait, log)
+            if cap is None:
+                return Recorder(), model.scn, 'scan'
+        from seam_path.runtime import describe
+        log(describe(seam_path.apply(model, name, cap)))
     driver = make_driver(model, expert) if make_driver is not None else None
     rec = Recorder()
     bad, q_seam0 = check_reach(kin, expert, home_q, stepper.accept)
@@ -327,7 +370,11 @@ def main():
     ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     ap.add_argument('--resume-after', type=float, default=1.0, help='--full-cycle 일시정지 뒤 자동 재개까지 [s] (음수면 안 함)')
+    paths.add_exp_arg(ap)                  # --seam-path capture의 캡처 폴더 기본값 <실험>/depth에만 씀
+    from seam_path import runtime as seam_runtime
+    seam_runtime.add_args(ap, isaac=True)
     args = ap.parse_args()
+    seam = seam_runtime.from_args(args)
 
     scn = load_scenario(args.scenario)
     stepper = build_stepper(args.follower_config, args.follower_urdf)
@@ -351,7 +398,7 @@ def main():
                                            home_q=np.array([float(x) for x in args.home_q.split(',')]),
                                            use_scenario_pose=args.use_scenario_pose, sensor_seed=args.sensor_seed,
                                            reset_id=int(time.time()) % 100000, make_driver=make_driver,
-                                           full_cycle=args.full_cycle)
+                                           full_cycle=args.full_cycle, seam_path=seam)
     except KeyboardInterrupt:
         print('\n중단')
     finally:

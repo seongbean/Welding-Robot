@@ -88,6 +88,9 @@ python sim_bridge\policy_to_sim.py --policy %K%\runs\mlp_all\policy.pt --scenari
   실측이 명령보다 늦은 평균)도 낸다. `--report-only`는 Isaac 없이 저장된 에피소드로 요약만 다시 낸다.
 - 완벽 추종(실측 = 목표)이면 명령 오차가 운동학 닫힌 루프(`learning.evaluate`)와 똑같이 나온다 (`learning/test/test_policy_driver.py`).
 - 위빙 모드는 실측이 위빙을 조금 늦게 따라가 측정 좌우 오차에 위빙 주파수 흔들림이 남는다. 위빙 한 주기 평균한 **위빙 중심 좌우**도 낸다.
+- **추정 경로를 이음매 경로 모듈에서:** `--seam-path capture`면 에피소드마다 receiver 고정 카메라 렌더 캡처 → ICP로 추정 경로를 계산한다
+  (receiver를 `--exp`로 띄워 고정 카메라를 켬). `synth`·`synth-clean`은 합성 캡처. 기본은 시나리오의 ICP 잔차 그대로.
+  `shared_to_sim.py`, `expert_to_sim.py --full-cycle`도 같은 옵션. 자세한 것은 [seam_path/README.md](../seam_path/README.md) "정책 실행기에 연결".
 
 **팔·토치–모재 간격 점검** (`clearance_check.py`): Isaac 장면의 모재는 표시 전용이라 충돌이 없다. 저장된 에피소드(`run_batch.py`,
 `policy_to_sim.py`)의 관절 실측으로 토치·팔 표면 점에서 모재 판까지 최소 거리를 재고, 음수(뚫음)를 알려 준다.
