@@ -44,6 +44,7 @@ RECORD_FIELDS = {
     'base_c': '고정한 기본 정책 보정 출력',
     'residual_c': '쓴 잔차 = residual_raw × residual_scale (없으면 0)',
     'residual_raw': '잔차 모델 원시 출력 (10 Hz마다 새 값, 없으면 0)',
+    'residual_pre': '잔차 실행기의 게이트·퍼짐 축소 전 값 (실행기가 pre를 내면, 아니면 residual_raw와 같음)',
     'residual_gate': '잔차 모델이 낸 게이트 확률 (내지 않으면 nan)',
     'residual_spread': '잔차 모델이 낸 축별 샘플 퍼짐 (내지 않으면 nan)',
     'residual_scale': '잔차 배율 0~1 (오프셋 초기화 뒤 residual_off_s초 동안 0, 1초 램프)',
@@ -166,6 +167,7 @@ class SharedDriver(PolicyDriver):
         self.residual_off_s, self.jump_mm = float(residual_off_s), float(jump_mm)
         self.base_c = self.c.copy()
         self.res_raw = np.zeros(4)
+        self.res_pre = np.zeros(4)
         self.res_c = np.zeros(4)
         self.res_gate = float('nan')
         self.res_spread = np.full(4, np.nan)
@@ -191,8 +193,10 @@ class SharedDriver(PolicyDriver):
             self.res_raw = np.asarray(out['c'], dtype=float)[:4]
             self.res_gate = float(out.get('gate', float('nan')))
             self.res_spread = np.asarray(out.get('spread', np.full(4, np.nan)), dtype=float)[:4]
+            self.res_pre = np.asarray(out.get('pre', self.res_raw), dtype=float)[:4]
         else:
             self.res_raw = np.asarray(out, dtype=float)[:4]
+            self.res_pre = self.res_raw.copy()
 
     def _context(self, dt: float, s: float, T_meas: np.ndarray) -> dict:
         tr = truth(self.m, s)[0]
@@ -246,7 +250,7 @@ class SharedDriver(PolicyDriver):
              'weave_amp': self.amp * MM, 'weave_hz': self.hz, 'speed': self.speed * MM, 'laser': laser,
              'extra': {'policy_c': self.c.copy(), 'policy_weave': weave, 'policy_action': self.action.copy(),
                        'base_c': self.base_c.copy(), 'residual_c': self.res_c.copy(), 'human_c': h,
-                       'residual_raw': self.res_raw.copy(), 'residual_gate': self.res_gate,
+                       'residual_raw': self.res_raw.copy(), 'residual_pre': self.res_pre.copy(), 'residual_gate': self.res_gate,
                        'residual_spread': self.res_spread.copy(), 'residual_scale': self.res_scale,
                        'residual_event': self.event, 'shared_c': self.shared.copy(), 'shared_clip': total - want,
                        'human_held': hc.held.copy(), 'human_live': hc.live.copy(), 'leader_delta': hc.raw.copy(),
