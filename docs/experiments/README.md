@@ -5,6 +5,7 @@
 
 | 실험 ID | 내용 | 로컬 산출물 | GitHub 실행 |
 | --- | --- | --- | --- |
+| [20261217-residual-cam](20261217-residual-cam.md) | 잔차 비교 R0~R4, 손목 카메라 고정 치우침 (클라우드 작은 규모: 네 모델 모두 치우침을 배움, 높이 0.54 → 0.16~0.21 mm; ACT가 기준 통과, Diffusion은 추론 57 ms; 초기화 뒤 잔차 3초 끄기가 작업자 개입을 늘림) | `outputs/experiments/20261217-residual-cam/` | |
 | [20261216-cycle](20261216-cycle.md) | 규칙 단계 상태기계 전체 사이클 (운동학 20개씩 규칙 전문가·규칙 기준선 모두 완료, 고장 8종 모두 설계대로 일시정지·후퇴·fault, 아크는 아크 단계에서만, 용접 오차는 용접만 실행과 같음) | `outputs/experiments/20261216-cycle/` | |
 | [20261216-icp-fill](20261216-icp-fill.md) | 학습 데이터 ICP 잔차를 경로 모듈로 채우기 (코너·파이프 상관 들어감, 에피소드 모두 통과; 고정 base-v1 PC 시험 240개: 코너 좌우 +0.02 mm·파이프 진행각 +0.04°, T·V홈 그대로) | `outputs/experiments/20261216-icp-fill/` | |
 | [20261204-depth-section](20261204-depth-section.md) | 손목·고정 depth 카메라(가정) 렌더 단면 대 계산 단면 (합성: 좌우·높이 0.08 mm 안; Isaac 40개: 좌우 95% 0.004~0.08 mm, 높이 0.002~0.06 mm, 틈새 0.06~0.72 mm, 고정 카메라 자세 일치) | `outputs/experiments/20261204-depth-section/` | |
