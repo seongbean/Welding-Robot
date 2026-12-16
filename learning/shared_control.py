@@ -266,8 +266,18 @@ class SharedDriver(PolicyDriver):
         return r
 
 
+def weld_phase_rows(rows: dict) -> dict:
+    """전체 사이클 기록(weld_cycle, 필드 cycle_stage가 있음)이면 용접 단계 행만, 아니면 그대로."""
+    if 'cycle_stage' not in rows:
+        return rows
+    keep = np.asarray(rows['arc_on']).astype(bool) & (np.asarray(rows['phase']).astype(str) == 'weld')
+    return {k: np.asarray(v)[keep] for k, v in rows.items() if np.ndim(v) and len(v) == len(keep)}
+
+
 def intervention_stats(rows: dict) -> dict:
-    """공유 제어 기록 하나의 개입 요약: 클러치 횟수·시간 비율, 초기화 횟수, 사람 보정 최대·RMS, 보정이 남은 비율."""
+    """공유 제어 기록 하나의 개입 요약: 클러치 횟수·시간 비율, 초기화 횟수, 사람 보정 최대·RMS, 보정이 남은 비율.
+    전체 사이클 기록은 용접 단계 행만 본다."""
+    rows = weld_phase_rows(rows)
     clutch = np.asarray(rows['clutch']).astype(bool)
     h = np.asarray(rows['human_c'], dtype=float)
     on = np.flatnonzero(clutch[1:] & ~clutch[:-1]) + 1
@@ -292,7 +302,8 @@ def residual_frames(rows: dict, pre_drop_s: float = 2.0) -> dict:
     residual_c (n,4) 그 주기의 잔차 출력 (기록에 없으면 0), clutch (n,), human (n,) 정답이 0이 아님,
     keep (n,) = 클러치를 누르기 직전 pre_drop_s 초가 아님 (사람이 어긋남을 보고도 아직 손대지 않은 구간이라
     정답이 틀릴 수 있음), residual_off (n,) = 오프셋 초기화 뒤 잔차를 끈 구간 (정답은 사람이 알린 "보정 필요 없음"),
-    t (n,)."""
+    t (n,). 전체 사이클 기록은 용접 단계 행만 쓴다."""
+    rows = weld_phase_rows(rows)
     tick = np.asarray(rows['policy_tick']).astype(bool)
     t = np.asarray(rows['t'], dtype=float)
     clutch = np.asarray(rows['clutch']).astype(bool)

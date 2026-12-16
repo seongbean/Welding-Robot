@@ -1,0 +1,30 @@
+# 규칙 단계 상태기계 설정 (weld_cycle/state_machine.py CycleConfig, weld_cycle/driver.py MotionConfig).
+# 모두 가정값이다. 상태기계 임계값은 Isaac Sim 로그(추종 오차·단면 분실 분포)로, 용접기 시간은 실제 용접기 설정으로 바꾼다.
+cycle:
+  start_pos_tol_mm: 1.0      # 시작 용접 자세 도달: 위치 오차 (Isaac 추종 오차 p95 0.33~0.41 mm보다 크게)
+  start_ang_tol_deg: 2.0     # 시작 용접 자세 도달: 토치 방향 오차
+  start_settle_s: 0.2        # 도달 상태가 이만큼 이어져야 점화
+  approach_timeout_s: 60.0   # 접근이 이 안에 안 끝나면 일시정지
+  ignition_timeout_s: 1.0    # 점화 명령 뒤 전류 감지까지. 넘으면 아크 끄고 후퇴
+  crater_time_s: 0.5         # 용접기 크레이터 시간 (설계 0.2~1 s)
+  arc_off_timeout_s: 1.0     # 아크 OFF 명령 뒤 전류가 사라질 때까지. 넘으면 fault
+  track_err_mm: 3.0          # 용접 중 추종 오차 (실측 토치 − 직전 목표 위치)가
+  track_err_s: 0.3           #   이 시간 동안 넘으면 일시정지
+  seam_lost_s: 0.5           # 손목 단면이 연속으로 없으면 일시정지 (5 mm/s면 2.5 mm)
+  arc_lost_s: 0.2            # 용접 중 전류가 끊긴 채 이어지면 일시정지
+  retract_timeout_s: 60.0
+
+motion:
+  park_lift_mm: 100          # 운동학 실행의 대기 위치: 추정 시작점에서 이음매 이등분 방향으로 (Isaac은 홈 관절 자세 FK)
+  approach_speed_mm_s: 50    # 대기 위치 → 시작점 위, 후퇴 (규칙 전문가 approach_speed와 같음)
+  descend_speed_mm_s: 15     # 시작점 위 → 용접 자세, 재개 때 멈춘 점으로
+  approach_height_mm: 40     # 시작점 위 높이 (이등분 방향)
+  retract_height_mm: 50      # 끝점에서 토치 반대 방향으로 빼는 양
+  ang_speed_deg_s: 30        # 회전 속도 상한
+  scan_dwell_s: 0.5          # 시작점 위에서 손목 카메라로 시작 구간을 찍는 시간
+  park_tol_mm: 2.0           # 대기 위치 도달
+  workspace_margin_mm: 150   # 작업공간 = (대기 위치 + 추정 이음매) 상자 + 여유. 벗어나면 하드 인터록
+
+welder:                      # 시뮬·시연의 가상 용접기 (실제 용접기가 없어 점화·아크 OFF 확인을 타이머로 대신함)
+  ignite_delay_s: 0.2        # 아크 명령 뒤 전류 감지까지
+  off_delay_s: 0.1           # 아크 OFF 명령 뒤 전류가 사라질 때까지

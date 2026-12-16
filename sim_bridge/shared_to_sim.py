@@ -26,6 +26,10 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   <시나리오>__<시각>.npz (끝나지 않거나 멈추면 .failed.npz). 필드는 learning/shared_control.py RECORD_FIELDS.
   meta에 정책 경로·sha256·고정 이름(learning/base_policies.json), 잔차 모델, 사람 보정 설정을 남긴다.
   끝나면 policy_to_sim과 같은 오차 요약(eval_isaac.json)과 개입 요약(interventions.json)을 낸다.
+- --full-cycle: 규칙 상태기계로 전체 사이클을 돈다 (weld_cycle/). 로봇은 홈 자세에서 시작하고, s = 시작 트리거(접근 →
+  점화 → 용접 → 크레이터 → 후퇴 → 홈), q = 작업 중지(아크 끄고 일시정지, 일시정지에서 s = 재개, q = 후퇴),
+  x = 비상정지(하드 인터록, 에피소드 끝). 클러치·r은 용접 단계에서 그대로. 기본 출력은 <실험>/runs/<--run>/shared_cycle
+  (사이클 기록은 시연·상태기계 확인용, 요약은 용접 단계 행만 본다). --inject로 고장을 넣는다 (weld_cycle/faults.py).
 """
 from __future__ import annotations
 
@@ -51,6 +55,8 @@ from learning.features import load_episode  # noqa: E402
 from learning.shared_control import HumanCorrection, SharedDriver, intervention_stats  # noqa: E402
 from policy_to_sim import HOME_Q, build_report, load_policy, print_report, select, sensor_seed  # noqa: E402
 from sim_errors.part_errors import save_scenario  # noqa: E402
+from weld_cycle.driver import KeyInputs, make_cycle  # noqa: E402
+from weld_cycle.faults import FaultPlan  # noqa: E402
 
 
 def floats(s: str, n: int | None = None) -> list[float]:
@@ -240,6 +246,8 @@ def main(argv=None):
     ap.add_argument('--send', default='127.0.0.1:9870')
     ap.add_argument('--listen', default='127.0.0.1:9871')
     ap.add_argument('--max-time', type=float, default=900.0, help='에피소드 하나의 최대 실제 시간 [s]')
+    ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
+    ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
     if not args.mock and not args.port:
@@ -255,8 +263,9 @@ def main(argv=None):
     if not tag and os.path.isfile(args.policy):
         print(f'주의: {args.policy}는 고정 기본 정책 목록에 없음 (sha256 {digest[:12]}…). 기록에는 해시를 남긴다.')
     run = args.run or tag or os.path.basename(os.path.dirname(os.path.abspath(args.policy))) or 'policy'
-    out = args.out or str(paths.exp_dir(args.exp, 'runs') / run / 'shared' if args.exp
-                          else paths.scratch_dir('shared', run))
+    sub = 'shared_cycle' if args.full_cycle else 'shared'
+    out = args.out or str(paths.exp_dir(args.exp, 'runs') / run / sub if args.exp
+                          else paths.scratch_dir(sub, run))
     os.makedirs(out, exist_ok=True)
     todo = select(args.scenarios, args.split, args.only, args.per_family, args.limit)
     print(f'시나리오 {len(todo)}개 (나눔 {args.split}) → {os.path.abspath(out)}')
@@ -265,7 +274,8 @@ def main(argv=None):
                        scenarios=args.scenarios, split=args.split, only=args.only, per_family=args.per_family,
                        limit=args.limit, out=out, leader='mock' if args.mock else args.port, clutch=args.clutch,
                        human=human_cfg, follower_urdf=args.follower_urdf,
-                       follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo))
+                       follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
+                       full_cycle=args.full_cycle, inject=args.inject)
     if not todo:
         return 0
 
@@ -288,7 +298,7 @@ def main(argv=None):
             seed = sensor_seed(name)
             human = human_from_args(args)
             state = {'skip': False}
-            print(f'\n[{k}/{len(todo)}] {name}: 시작 자세로 옮기는 중…')
+            print(f'\n[{k}/{len(todo)}] {name}: ' + ('홈 자세에 놓는 중…' if args.full_cycle else '시작 자세로 옮기는 중…'))
 
             def wait_start(state=state):
                 if keys.take('q'):
@@ -315,21 +325,39 @@ def main(argv=None):
                 print(msg, **kw)
 
             t1 = time.time()
+            cyc = {}
+            if args.full_cycle:
+                keys.clear()
+
+                def make_driver(m, e, seed=seed, human=human, cyc=cyc):
+                    cyc['drv'] = make_cycle(
+                        m, e, weld_factory=lambda m2, e2: SharedDriver(policy, m2, e2, human, human_input,
+                                                                      sensor_seed=seed),
+                        inputs=KeyInputs(keys), faults=FaultPlan.from_specs(args.inject))
+                    return cyc['drv']
+                start = None
+            else:
+                def make_driver(m, e, seed=seed, human=human):
+                    return SharedDriver(policy, m, e, human, human_input, sensor_seed=seed,
+                                        stop_requested=lambda: keys.take('q'))
+                start = wait_start
             rec, scn_out, result = run_episode(
                 link, stepper, scn, scn_path, home_q=home, sensor_seed=seed, reset_id=base_id + k,
-                max_time=args.max_time, log=log, wait_start=wait_start,
-                make_driver=lambda m, e, seed=seed, human=human: SharedDriver(
-                    policy, m, e, human, human_input, sensor_seed=seed, stop_requested=lambda: keys.take('q')))
+                max_time=args.max_time, log=log, wait_start=start, make_driver=make_driver,
+                full_cycle=args.full_cycle)
             if state.get('quit'):
                 quit_all = True
             print(f'\n  결과 {result}, {len(rec)} 주기, {time.time() - t1:.0f} s')
             if len(rec) and result not in ('reach', 'place'):
                 stamp = time.strftime('%Y%m%d-%H%M%S')
                 path = os.path.join(out, f'{name}__{stamp}' + ('.npz' if result == 'done' else '.failed.npz'))
-                rec.save(path, scn_out, result=result, runner='isaac_shared', policy=args.policy,
+                extra = ({'runner': 'isaac_shared_cycle', 'cycle': cyc['drv'].summary()} if 'drv' in cyc
+                         else {'runner': 'isaac_shared'})
+                rec.save(path, scn_out, result=result, policy=args.policy,
                          policy_sha256=digest, policy_tag=tag, residual=None, sensor_seed=seed,
-                         leader='mock' if args.mock else args.port, clutch_source=args.clutch, human=human_cfg)
-                st = intervention_stats(rec.rows)
+                         leader='mock' if args.mock else args.port, clutch_source=args.clutch, human=human_cfg,
+                         **extra)
+                st = intervention_stats(rec.arrays())
                 print(f'  기록 {path}: 클러치 {st["n_clutch"]}회 (시간 {st["clutch_frac"] * 100:.0f}%), '
                       f'초기화 {st["n_reset"]}회, 사람 보정 구간 {st["human_frac"] * 100:.0f}%')
             if quit_all:

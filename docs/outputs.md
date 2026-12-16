@@ -16,7 +16,9 @@ outputs/
 │   ├── data/                         frames.npz, splits.json, lerobot/ (learning.to_lerobot)
 │   ├── runs/<정책>/                  policy.pt, train_log.json, eval.json (learning.train_bc, evaluate)
 │   │   ├── isaac/, shared/           Isaac 정책 실행·공유 제어 기록 (sim_bridge/policy_to_sim.py, shared_to_sim.py)
-│   │   └── shared_kin/               운동학 공유 제어 기록, eval_shared.json (learning.shared_kinematic)
+│   │   ├── shared_kin/               운동학 공유 제어 기록, eval_shared.json (learning.shared_kinematic)
+│   │   ├── cycle_kin/                운동학 전체 사이클 기록, cycle_report.json (weld_cycle.run_kinematic)
+│   │   └── shared_cycle/             Isaac 공유 제어 전체 사이클 기록 (shared_to_sim.py --full-cycle)
 │   ├── captures/<시편군>/            합성 고정 셀 카메라 캡처 .npz (seam_path.synth). Isaac 렌더 고정 카메라는 depth/fixed/
 │   ├── icp/                          icp_report.json, icp_report.md (seam_path.compare)
 │   ├── depth/                        렌더 depth wrist/·fixed/ .npz, compare.json (receiver --depth-out, sim_errors.compare_depth)

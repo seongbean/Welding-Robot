@@ -17,6 +17,9 @@
 - 용접 구간만 담는 시나리오(episode.weld_only, make_scenarios --batch)는 로봇을 이음매 시작점 + 시작 어긋남
   관절 자세로 바로 놓고(reset_q) 자리 잡으면 용접부터 시작한다. 아니면 지금 자세에서 접근부터 한다.
 - 기록: --out(기본 outputs/scratch/episodes/<시나리오 이름>.npz). 필드 설명은 sim_errors/README.md.
+- --full-cycle: 규칙 상태기계로 전체 사이클(홈 → 접근 → 점화 → 용접 → 크레이터 → 후퇴 → 홈)을 돈다 (weld_cycle/).
+  시작 트리거는 자동, 일시정지 뒤 --resume-after초에 자동 재개. --inject로 고장을 넣는다 (weld_cycle/faults.py).
+  기본 출력 이름은 <시나리오 이름>_cycle.npz. 옵션을 주지 않으면 예전과 똑같이 용접 구간만 돈다.
 """
 from __future__ import annotations
 
@@ -205,14 +208,17 @@ def hold_until_start(link: SimLink, stepper: FollowerStepper, scene: dict, reset
 
 def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_path: str, *, home_q: np.ndarray,
                 use_scenario_pose: bool = False, sensor_seed: int = 0, reset_id: int = 1, max_time: float = 400.0,
-                log=print, make_driver=None, wait_start=None) -> tuple[Recorder, dict, str]:
+                log=print, make_driver=None, wait_start=None, full_cycle: bool = False) -> tuple[Recorder, dict, str]:
     """에피소드 하나. 반환 (기록, 모재 배치가 반영된 시나리오, 결과: done | reach | place | ik_failed | timeout | stopped).
 
     make_driver(model, expert): 규칙 전문가 대신 토치 목표를 낼 구동기를 만든다 (policy_to_sim.py의 학습 정책).
     구동기는 step(dt, T_meas) → 전문가 step()과 같은 필드의 dict(+ 'extra': 기록에 더할 필드)와 done을 가진다.
     배치·도달 확인·시작 자세·lockstep·기록은 전문가 실행과 같다.
     wait_start(): 시작 자세에 놓은 뒤 True를 돌려줄 때까지 그 자세를 유지하며 기다린다 (공유 제어의 시작 트리거).
-    'stop'을 돌려주면 시작하지 않고 결과 stopped. 구동기에 stopped가 참이면 결과도 stopped."""
+    'stop'을 돌려주면 시작하지 않고 결과 stopped. 구동기에 stopped가 참이면 결과도 stopped.
+    full_cycle: 전체 사이클(weld_cycle.CycleDriver). 로봇을 시작 자세가 아니라 홈 자세에 놓고, 시작 트리거·접근·후퇴는
+    구동기의 상태기계가 맡는다. 구동기에 on_status가 있으면 매 주기 IK 결과를 넘기고, IK 실패로 바로 끝내지 않는다
+    (상태기계가 아크를 끄고 일시정지). 구동기에 result가 있으면 그것이 결과다."""
     kin = stepper.kin
     model = PartErrorModel(scn)
     T_home = kin.fk(home_q).homogeneous
@@ -229,7 +235,13 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
              'phase': expert.phase}
 
     msg = None
-    if expert.weld_only:
+    if full_cycle:
+        if not place_robot(link, home_q, scene, reset_id):
+            log('로봇을 홈 자세에 놓지 못함 (receiver가 reset_q를 지원하는지, 실행 중인지 확인)')
+            return rec, model.scn, 'place'
+        stepper.q_cmd = np.array(home_q, dtype=float)
+        stepper.q_ik = np.array(home_q, dtype=float)
+    elif expert.weld_only:
         q_start, ok, err = kin.ik(to_se3(expert.start_pose()), q_seam0, iters=200)
         if not (ok or err <= stepper.tol):
             log(f'시작 자세 IK 실패 (오차 {err:.4f})')
@@ -260,7 +272,7 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
         stepper.on_measured(msg['q'], t)
         if t_prev is None:
             t_prev = t
-            if not expert.weld_only and stepper.q_cmd is None:
+            if not (expert.weld_only or full_cycle) and stepper.q_cmd is None:
                 stepper.set_initial(msg['q'])
             continue
         dt = t - t_prev
@@ -271,6 +283,8 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
         r = expert.step(min(dt, 0.05)) if driver is None else driver.step(min(dt, 0.05), T_meas)
         stepper.on_target(to_se3(r['T_target']), t)
         q = stepper.step(t)
+        if hasattr(driver, 'on_status'):
+            driver.on_status(stepper.status)
         scene.update(s_arc=r['s_arc'], phase=r['phase'])
         q_send = q if q is not None else stepper.q_cmd    # 명령을 못 내도 응답(ack)은 보냄 (잠금 단계)
         if q_send is not None:
@@ -278,12 +292,12 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
                       ack=msg.get('seq'), reset_id=reset_id)
         rec.add_expert(r, T_meas=T_meas, q_cmd=q if q is not None else np.full(kin.nq, np.nan),
                        q_meas=stepper.q_meas.copy(), status=stepper.status, t_sim=t, **r.get('extra', {}))
-        if stepper.status == 'ik_failed':
+        if stepper.status == 'ik_failed' and not hasattr(driver, 'on_status'):
             log(f'\nIK 실패로 중단 ({stepper.detail}), 진행도 {r["s"]:.3f}')
             result = 'ik_failed'
             break
         if (driver or expert).done:
-            result = ('done' if r['done'] else 'stopped' if getattr(driver, 'stopped', False)
+            result = getattr(driver, 'result', None) or ('done' if r['done'] else 'stopped' if getattr(driver, 'stopped', False)
                       else 'timeout')     # 정책 구동기는 시간 한도로도 멈춘다
             break
         if time.monotonic() - t_print > 0.2:
@@ -310,11 +324,25 @@ def main():
     ap.add_argument('--listen', default='127.0.0.1:9871')
     ap.add_argument('--sensor-seed', type=int, default=0, help='단면 센서 노이즈 난수 시드')
     ap.add_argument('--out', help='기록 파일 (.npz). 기본 outputs/scratch/episodes/<시나리오 이름>.npz')
+    ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
+    ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
+    ap.add_argument('--resume-after', type=float, default=1.0, help='--full-cycle 일시정지 뒤 자동 재개까지 [s] (음수면 안 함)')
     args = ap.parse_args()
 
     scn = load_scenario(args.scenario)
     stepper = build_stepper(args.follower_config, args.follower_urdf)
-    out_path = args.out or str(paths.scratch_dir('episodes') / (os.path.splitext(os.path.basename(args.scenario))[0] + '.npz'))
+    stem = os.path.splitext(os.path.basename(args.scenario))[0] + ('_cycle' if args.full_cycle else '')
+    out_path = args.out or str(paths.scratch_dir('episodes') / (stem + '.npz'))
+    make_driver, meta = None, {}
+    if args.full_cycle:
+        from weld_cycle.driver import AutoInputs, make_cycle
+        from weld_cycle.faults import FaultPlan
+        cyc = {}
+
+        def make_driver(m, e):
+            cyc['drv'] = make_cycle(m, e, inputs=AutoInputs(None if args.resume_after < 0 else args.resume_after),
+                                    faults=FaultPlan.from_specs(args.inject))
+            return cyc['drv']
     link = SimLink(args.listen, args.send, stepper.kin.nq)
     print(f'시나리오 {args.scenario} (패스 {scn.get("pass_index", 0)}) → Isaac Sim {args.send}')
     rec, scn_out, result = Recorder(), scn, 'stopped'
@@ -322,14 +350,17 @@ def main():
         rec, scn_out, result = run_episode(link, stepper, scn, args.scenario,
                                            home_q=np.array([float(x) for x in args.home_q.split(',')]),
                                            use_scenario_pose=args.use_scenario_pose, sensor_seed=args.sensor_seed,
-                                           reset_id=int(time.time()) % 100000)
+                                           reset_id=int(time.time()) % 100000, make_driver=make_driver,
+                                           full_cycle=args.full_cycle)
     except KeyboardInterrupt:
         print('\n중단')
     finally:
         link.close()
         print(f'\n결과: {result}')
+        if args.full_cycle and 'drv' in cyc:
+            meta = {'runner': 'isaac_cycle', 'cycle': cyc['drv'].summary()}
         if len(rec):
-            rec.save(out_path, scn_out, result=result)
+            rec.save(out_path, scn_out, result=result, **meta)
             print(f'기록: {os.path.abspath(out_path)} ({len(rec)} 주기)')
 
 

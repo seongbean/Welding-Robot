@@ -125,6 +125,13 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
   고정 이름·사람 보정 설정. 끝나면 `eval_isaac.json`(정책 실행기와 같은 오차, 명령 = 합계)과 `interventions.json`(클러치 횟수·시간, 초기화, 사람 보정 크기).
 - 리더 없이 확인: `--port COM3` 대신 `--mock` (사인파 리더, c로 클러치).
 
+## 7. 전체 사이클: 규칙 상태기계 (--full-cycle)
+
+`expert_to_sim.py`와 `shared_to_sim.py`에 `--full-cycle`을 주면 로봇이 홈 자세에서 출발해 접근 → 시작 구간 스캔 → 점화 → 용접 → 크레이터 →
+후퇴 → 홈으로 한 사이클을 돈다. 단계와 전이 조건, 기록 필드, 고장 주입(`--inject`)은 [weld_cycle/README.md](../weld_cycle/README.md).
+`expert_to_sim`은 트리거를 자동으로 누르고 일시정지 뒤 `--resume-after`초에 재개한다. `shared_to_sim`은 s = 시작·재개, q = 작업 중지(아크 끄고 일시정지,
+일시정지에서 한 번 더 = 후퇴), x = 비상정지이고, 클러치와 r은 용접 중 그대로다. 옵션을 주지 않으면 예전과 똑같이 용접 구간만 돈다.
+
 ## 확인 안 된 것
 
 - `opti3.urdf` 경로: indy-ros2-jazzy 안의 실제 위치로 바꿔 쓴다(xacro만 있으면 알려 줄 것).
