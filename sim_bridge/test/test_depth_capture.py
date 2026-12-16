@@ -85,7 +85,7 @@ def test_rig_conventions_and_files(tmp_path, monkeypatch):
     UsdGeom.Sphere.Define(stage, '/World/teleop_marker')      # 목표 마커 흉내
     T_wb = scene_matrix(stage, '/World/indy/link0')
     rig = DepthRig(stage, T_wb, str(tmp_path), dc.spec(dc.WRIST, period=0.5, roi=64), dc.FIXED,
-                   hide_paths=['/World/teleop_marker'], settle_steps=3, log=lambda *a: None)
+                   hide_paths=['/World/teleop_marker', '/World/workpiece_late/seam_true'], settle_steps=3, log=lambda *a: None)
     assert stage.GetPrimAtPath(dc.WRIST_PRIM).IsValid() and stage.GetPrimAtPath(dc.FIXED_PRIM).IsValid()
 
     cfg = __import__('yaml').safe_load(open(os.path.join(REPO, 'sim_errors', 'config', 'part_errors.yaml'), encoding='utf-8'))
@@ -111,6 +111,9 @@ def test_rig_conventions_and_files(tmp_path, monkeypatch):
     # 표시용 프림은 찍는 동안 내내 숨겨 둔다 (찍을 때만 숨기면 동기 캡처 영상에 남았음)
     marker = stage.GetPrimAtPath('/World/teleop_marker')
     assert UsdGeom.Imageable(marker).ComputeVisibility() == UsdGeom.Tokens.invisible
+    # 리그보다 나중에 만들어지는 프림(이음매 선)도 숨겨진다
+    curve = UsdGeom.BasisCurves.Define(stage, '/World/workpiece_late/seam_true')
+    assert UsdGeom.Imageable(curve.GetPrim()).ComputeVisibility() == UsdGeom.Tokens.invisible
 
     w = dc.load_wrist(str(tmp_path / 'wrist' / 't_0001_r7.npz'))
     assert len(w['t']) == 2 and w['depth'].shape == (2, 64, 64)        # 40스텝(0.67 s), 0.5 s마다

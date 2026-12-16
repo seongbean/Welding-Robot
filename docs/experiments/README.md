@@ -7,7 +7,7 @@
 | --- | --- | --- | --- |
 | [20261216-cycle](20261216-cycle.md) | 규칙 단계 상태기계 전체 사이클 (운동학 20개씩 규칙 전문가·규칙 기준선 모두 완료, 고장 8종 모두 설계대로 일시정지·후퇴·fault, 아크는 아크 단계에서만, 용접 오차는 용접만 실행과 같음) | `outputs/experiments/20261216-cycle/` | |
 | [20261216-icp-fill](20261216-icp-fill.md) | 학습 데이터 ICP 잔차를 경로 모듈로 채우기 (1/5: 코너·파이프 상관 들어감, 에피소드 모두 통과, 고정 base-v1 코너 좌우 +0.05 mm·파이프 진행각 +0.07°, T·V홈 그대로) | `outputs/experiments/20261216-icp-fill/` | |
-| [20261204-depth-section](20261204-depth-section.md) | 손목·고정 depth 카메라(가정) 렌더 단면 대 계산 단면 (합성: 좌우·높이 0.08 mm 안, Isaac 맞대기 1개: 0.001 mm 안, 손목 자세는 FK로; Isaac 40개: 렌더가 0~15 물리 스텝 늦어 좌우 95% 1.76 mm; 동기 캡처 4개: 늦음 0, 좌우·높이 95% 0.02~0.19 mm, 필릿 틈새 1~2 mm 차이는 숨김이 안 된 마커·이음매 선 때문(계속 숨기게 고침); 3단계 고정 카메라 기록은 틀린 자세라 다시 찍음) | `outputs/experiments/20261204-depth-section/` | |
+| [20261204-depth-section](20261204-depth-section.md) | 손목·고정 depth 카메라(가정) 렌더 단면 대 계산 단면 (합성: 좌우·높이 0.08 mm 안; Isaac 40개 동기 캡처: 좌우·높이 95% 0.02~0.12 mm, 고정 카메라 자세 일치; 틈새는 이음매 선 숨김을 고쳐 다시 찍을 차례) | `outputs/experiments/20261204-depth-section/` | |
 | [20261204-seam-icp](20261204-seam-icp.md) | 이음매 경로 모듈: 합성 고정 카메라 ICP 잔차 대 학습 분포 (T·V홈 안, 코너·파이프 벗어남) | `outputs/experiments/20261204-seam-icp/` | |
 | [20261125-shared](20261125-shared.md) | 공유 제어 첫 실기 리더 조작 (동작 확인, 클러치 늘 ON, 보정 포화 → 축척 0.1배) | `outputs/experiments/20261125-shared/` | |
 | [20261125-isaac-policy](20261125-isaac-policy.md) | 공용 MLP가 Isaac opti3를 직접 모는 닫힌 루프 (명령 = 운동학, 뚫음 없음) | `outputs/experiments/20261125-isaac-policy/` | |

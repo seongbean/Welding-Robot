@@ -64,11 +64,11 @@ class DepthRig:
         self.edit = stage.GetSessionLayer()
         # 표시용 프림(목표 마커, 이음매 선)은 처음부터 계속 숨긴다. 찍을 때만 숨기면 동기 캡처(orchestrator.step)에서
         # 숨김이 영상에 반영되지 않아 마커 구와 이음매 선이 손목 depth에 찍혔다 (20261204-depth-section 4단계 필릿 틈새)
+        # 아직 없는 프림(이음매 선은 첫 에피소드에 생김)에도 세션 층에 over로 숨김 값을 남겨, 나중에 만들어져도 숨겨지게 한다
         with Usd.EditContext(stage, self.edit):
             for p in self.hide_paths:
-                prim = stage.GetPrimAtPath(p)
-                if prim.IsValid():
-                    UsdGeom.Imageable(prim).GetVisibilityAttr().Set(UsdGeom.Tokens.invisible)
+                prim = stage.OverridePrim(p)
+                UsdGeom.Imageable(prim).CreateVisibilityAttr(UsdGeom.Tokens.invisible)
         if self.hide_paths:
             log(f'[depth] depth를 찍는 동안 표시용 프림을 숨깁니다: {", ".join(self.hide_paths)}')
         # 찍기는 rep.orchestrator.step(wait_for_render=True)로 한다: 그 장의 렌더가 끝난 depth를 받는다.
