@@ -5,6 +5,7 @@
 
 | 실험 ID | 내용 | 로컬 산출물 | GitHub 실행 |
 | --- | --- | --- | --- |
+| [20261216-icp-fill](20261216-icp-fill.md) | 학습 데이터 ICP 잔차를 경로 모듈로 채우기 (1/5: 코너·파이프 상관 들어감, 에피소드 모두 통과, 고정 base-v1 코너 좌우 +0.05 mm·파이프 진행각 +0.07°, T·V홈 그대로) | `outputs/experiments/20261216-icp-fill/` | |
 | [20261204-depth-section](20261204-depth-section.md) | 손목·고정 depth 카메라(가정) 렌더 단면 대 계산 단면 (합성: 좌우·높이 0.08 mm 안, Isaac 맞대기 1개: 0.001 mm 안, 손목 자세는 FK로; Isaac 40개: 렌더가 0~15 물리 스텝 늦어 좌우 95% 1.76 mm; 동기 캡처 4개: 늦음 0, 좌우·높이 95% 0.02~0.19 mm, 필릿 틈새는 이음매 선 숨기기 문제로 다시 찍을 차례) | `outputs/experiments/20261204-depth-section/` | |
 | [20261204-seam-icp](20261204-seam-icp.md) | 이음매 경로 모듈: 합성 고정 카메라 ICP 잔차 대 학습 분포 (T·V홈 안, 코너·파이프 벗어남) | `outputs/experiments/20261204-seam-icp/` | |
 | [20261125-shared](20261125-shared.md) | 공유 제어 첫 실기 리더 조작 (동작 확인, 클러치 늘 ON, 보정 포화 → 축척 0.1배) | `outputs/experiments/20261125-shared/` | |

@@ -3,8 +3,9 @@
 모재 CAD + 셀 고정 depth 카메라 점군 → ICP → 이음매 경로 p(s)·이음매 좌표계·틈새 폭을 내는 독립 모듈입니다
 ([아키텍처](../docs/architecture.md) "상위 층: 이음매 경로는 계산한다"). numpy만 씁니다.
 
-정책 파이프라인과는 아직 연결하지 않았습니다. 학습 데이터(`sim_errors`)는 지금처럼 실제 경로에 ICP 잔차를 분포에서 뽑아
-추정 경로를 만들고, 이 모듈은 그 분포가 맞는지 재는 데 씁니다 (`compare.py`). 결과는 [실험 20261204-seam-icp](../docs/experiments/20261204-seam-icp.md).
+정책은 이 모듈을 직접 부르지 않습니다. 학습 데이터(`sim_errors`)는 기본으로 실제 경로에 ICP 잔차를 분포에서 뽑아
+추정 경로를 만들고, 이 모듈은 그 분포가 맞는지 재는 데 씁니다 (`compare.py`, [실험 20261204-seam-icp](../docs/experiments/20261204-seam-icp.md)).
+선택으로 `fill_icp.py`가 묶음 시나리오의 ICP 잔차를 이 모듈로 실제 계산한 값으로 바꿉니다 ([실험 20261216-icp-fill](../docs/experiments/20261216-icp-fill.md)).
 
 | 파일 | 하는 일 |
 | --- | --- |
@@ -13,6 +14,7 @@
 | `extract.py` | `estimate_seam`: ICP 자세 → 강체 경로 p(s)·이음매 좌표계, 이음매 방향 띠마다 국소 단면 맞춤 → 틈새 폭과 국소 뿌리 어긋남 |
 | `synth.py` | 합성 고정 카메라 캡처: 변형된 모재 메시(Isaac과 같은 `deform_points` 메시) 래스터화 + 노이즈·구멍·가림·튀는 점 |
 | `io.py` | 캡처 파일(.npz) 형식. Isaac 렌더 캡처(렌더 depth 비교 작업의 고정 카메라)와 같은 키 |
+| `fill_icp.py` | 묶음 시나리오마다 합성 고정 카메라 점군 → ICP → 잔차를 `scn['icp']`에 씀 (선택 단계, 뽑았던 값은 `icp_fill.sampled`) |
 | `compare.py` | 캡처 여러 개에 ICP를 돌려 잔차를 학습 분포(config `icp_xyz_mm`·`icp_rot_deg`)와 같은 지표로 비교, `icp_report.md` |
 | `config/cell_camera.yaml` | 합성 카메라 배치·내부 값·노이즈 (모두 가정치) |
 
@@ -45,6 +47,20 @@ python -m seam_path.compare --exp $E                                        # ca
 python -m seam_path.compare --synthetic 20 --exp $E                         # 합성을 바로 만들어 비교 (네 군)
 python -m seam_path.compare --captures <Isaac 캡처 폴더> --out <폴더>        # Isaac 렌더 캡처 (receiver --exp면 <실험>/depth/fixed/, 위 --exp가 같이 읽음)
 ```
+
+학습 데이터의 ICP 잔차를 이 모듈로 채우기 (make_scenarios 다음, run_batch 전):
+
+```bash
+E=20261216-icp-fill
+for f in fillet_t fillet_corner butt_v pipe_girth; do python -m sim_errors.make_scenarios --batch --scale 0.2 --family $f --exp $E; done
+python -m seam_path.fill_icp --exp $E --jobs 4            # <실험>/batch/*.json 제자리 수정 → 보고서 <실험>/icp/fill_report.md
+python sim_bridge/run_batch.py --exp $E --kinematic --jobs 4
+```
+
+- 기본은 혼합·가혹 시나리오만 채웁니다. 깨끗함·단독은 오차를 하나씩 떼어 보는 묶음이라 그대로 둡니다 (`--kinds all`이면 모두, 단독 `icp`는 늘 그대로).
+- 시나리오당 3–10초 (클라우드 4코어, `--jobs 4`로 1/5 묶음 188개 2분 반). 이미 채운 것은 건너뜁니다 (`--overwrite`).
+- 시나리오에 `icp_fill`이 붙습니다: `sampled`(뽑았던 잔차), `icp`(rmse, 수렴, 고정한 방향 수), `metrics`·`metrics_sampled`(compare.py 지표).
+- 잔차는 모재 좌표계 값이라 run_batch의 자동 배치 뒤에도 그대로 맞습니다. 노이즈는 `config/cell_camera.yaml` 가정치입니다.
 
 ## 캡처 파일 (.npz)
 
