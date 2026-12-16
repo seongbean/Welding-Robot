@@ -20,7 +20,7 @@ outputs/
 │   │   ├── cycle_kin/                운동학 전체 사이클 기록, cycle_report.json (weld_cycle.run_kinematic)
 │   │   └── shared_cycle/             Isaac 공유 제어 전체 사이클 기록 (shared_to_sim.py --full-cycle)
 │   ├── captures/<시편군>/            합성 고정 셀 카메라 캡처 .npz (seam_path.synth). Isaac 렌더 고정 카메라는 depth/fixed/
-│   ├── icp/                          icp_report.json, icp_report.md (seam_path.compare)
+│   ├── icp/                          icp_report.* (seam_path.compare), pair_report.* (seam_path.compare_synth)
 │   ├── depth/                        렌더 depth wrist/·fixed/ .npz, compare.json (receiver --depth-out, sim_errors.compare_depth)
 │   └── report.md                     표 (learning.run_experiment)
 ├── ci/<GitHub 실행 ID>/<정책>/        내려받은 실험 워크플로 결과 (eval.json, train_log.json)

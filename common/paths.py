@@ -36,7 +36,7 @@ LAYOUT = {
     'data': 'data',                      # frames.npz, splits.json, lerobot/ (learning.to_lerobot)
     'runs': 'runs',                      # <정책>/policy.pt, train_log.json, eval.json
     'captures': 'captures',              # 합성 고정 셀 카메라 캡처 .npz, 시편군별 하위 폴더 (seam_path.synth). Isaac 렌더는 depth/fixed/
-    'icp': 'icp',                        # icp_report.json, icp_report.md (seam_path.compare)
+    'icp': 'icp',                        # icp_report.* (seam_path.compare), pair_report.* (seam_path.compare_synth)
     'depth': 'depth',                    # 렌더 depth 기록 wrist/, fixed/, compare.json (receiver --depth-out)
 }
 
