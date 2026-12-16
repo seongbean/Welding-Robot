@@ -48,6 +48,7 @@ def main():
     ap.add_argument('--episodes', help='에피소드 .npz 폴더 (batch_report.json 포함). --exp면 기본 <실험>/episodes')
     ap.add_argument('--out', help='결과 폴더 (data, runs, report.md). --exp면 기본 <실험>')
     ap.add_argument('--jobs', type=int, default=4, help='평가 병렬 프로세스 수 (CPU 코어 수 정도)')
+    ap.add_argument('--device', default='auto', help='학습 장치 (auto = CUDA 있으면 GPU, cpu, cuda). 평가는 CPU')
     paths.add_exp_arg(ap)
     a = ap.parse_args()
     if a.exp:
@@ -67,7 +68,7 @@ def main():
         if extra is None:
             with open(os.path.join(runs, 'mlp_3', 'train_log.json'), encoding='utf-8') as f:
                 extra = ['--model', 'mlp', '--max-train', str(json.load(f)['train_episodes'])]
-        run(['learning.train_bc', data, *extra, '--out', out, *exp])
+        run(['learning.train_bc', data, *extra, '--out', out, '--device', a.device, *exp])
     for name, _ in TRAIN:
         if not os.path.isfile(os.path.join(runs, name, 'eval.json')):
             run(['learning.evaluate', os.path.join(runs, name, 'policy.pt'), '--data', data,

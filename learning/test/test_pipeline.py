@@ -76,7 +76,7 @@ def test_frames_shapes(small_batch):
 
 
 def test_convert_train_evaluate(small_batch):
-    torch = pytest.importorskip('torch')  # noqa: F841
+    torch = pytest.importorskip('torch')
     from learning.evaluate import evaluate
     from learning.train_bc import Policy, train
     root, ep_dir = small_batch
@@ -90,6 +90,12 @@ def test_convert_train_evaluate(small_batch):
         pol = Policy(os.path.join(out, 'policy.pt'))
         a = pol(np.zeros(61, dtype=np.float32))
         assert a.shape == (7,) and np.all(np.isfinite(a))
+        # 장치: auto는 CUDA 있으면 GPU, 저장한 가중치는 늘 CPU 텐서, GPU 실행도 CPU와 같은 값
+        assert res['device'] == ('cuda' if torch.cuda.is_available() else 'cpu')
+        assert all(not v.is_cuda for v in torch.load(os.path.join(out, 'policy.pt'), weights_only=False)['state'].values())
+        auto = Policy(os.path.join(out, 'policy.pt'), device='auto')
+        assert np.allclose(auto(np.zeros(61, dtype=np.float32)), Policy(os.path.join(out, 'policy.pt'))(
+            np.zeros(61, dtype=np.float32)), atol=1e-4)
         ev = evaluate(os.path.join(out, 'policy.pt'), data, str(ep_dir), verbose=False)
         assert ev['closed_loop']['all']['done'] == 1.0
         assert set(ev['open_loop']) == set(ACTION_NAMES)

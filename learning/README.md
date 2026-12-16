@@ -51,6 +51,10 @@ python -m learning.train_bc --exp %E% --run gru --model gru
 python -m learning.evaluate mlp mlp_noprofile gru rule --exp %E% --jobs 4
 ```
 
+`train_bc`(와 `run_experiment`)는 CUDA가 보이면 GPU로 학습한다(`--device`, 기본 auto). 저장하는 `policy.pt`는 CPU 텐서라
+GPU 없는 곳에서도 읽힌다. GPU와 CPU는 계산 순서가 달라 같은 시드라도 가중치가 조금 다르므로, 예전 결과를 그대로 다시 만들려면 `--device cpu`.
+평가(`evaluate`, `shared_kinematic`)는 여러 프로세스로 돌기 때문에 CPU 그대로다.
+
 두 번째 줄의 `--kinematic`은 Isaac 없이 완벽 추종을 가정한다. Isaac 기록은 `--kinematic` 대신 `--follower-urdf C:\...\opti3.urdf`를 주고
 (`--group <군>`이면 `episodes_isaac/<군>/`에 씀, [sim_errors/README.md](../sim_errors/README.md) "Isaac 물리 검증"), 변환에 그 폴더를 준다
 (`python -m learning.to_lerobot outputs\experiments\%E%\episodes_isaac\all --exp %E% --out outputs\experiments\%E%\data_isaac`).
@@ -145,7 +149,7 @@ python -m learning.residual_experiment --exp %E% --jobs 8
   닫힌 루프와 같고(테스트가 확인), 모델마다 수십 초면 된다. 작업자가 잔차 위에서 다시 개입하는 닫힌 루프는 `--op-sizes`·`--op-seeds`만.
 - latency 단계: `--judge-sizes` × 첫 시드 모델을 제어 장치(`--latency-device`, 기본 auto = CUDA 있으면 GPU)에 올려 10 Hz로 600번
   부르고 p99를 잰다(입력 복사·동기화 포함, 모델당 약 1분). 채택 판단은 이 p99로, eval의 CPU 1스레드 p99는 참고로 적는다.
-  Isaac 실행기에서 잔차를 GPU로 돌리려면 `shared_to_sim.py --residual-device cuda`.
+  Isaac 실행기(`shared_to_sim.py`)는 잔차와 기본 정책을 CUDA가 보이면 GPU에서 돌린다(`--residual-device`, `--policy-device`, 기본 auto).
 - 보고서 `<실험>/report.md`(+ `residual_summary.json`): 시험 A 남은 오차·헛보정·해로운 보정·추론 p99, 작업자 개입(클러치 횟수·쥔 시간),
   시험 B(배울 수 없는 몫을 건드리지 않나), 오프라인 지표, 채택 판단(R1 대비 높이·작업각 오차 10% 또는 쥔 시간 20% 감소, 헛보정 그대로,
   제어 장치 p99 20 ms 이하).

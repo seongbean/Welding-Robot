@@ -79,6 +79,8 @@ python sim_bridge\policy_to_sim.py --policy %K%\runs\mlp_all\policy.pt --scenari
     --kin-eval %K%\runs\mlp_all\eval.json --exp 20261125-isaac-policy --follower-urdf C:\...\opti3.urdf
 ```
 
+- 정책은 CUDA가 보이면 GPU에서 돈다(`--policy-device`, 기본 auto, 시작할 때 `정책 장치:` 줄로 알림). `shared_to_sim.py`도 같고,
+  잔차는 `--residual-device`(기본 auto).
 - 시나리오는 `*.json` 또는 에피소드 `*.npz` 폴더에서 `--split`(기본 test)만 쓴다. 운동학 실험의 에피소드 폴더를 주면 운동학 평가와 같은 시험 시나리오다.
   `--only`, `--per-family N`, `--limit N`으로 줄인다. 화면 확인은 receiver를 `--headless` 없이 띄우고 `--only pipe_clean --limit 1`처럼.
 - 출력은 `<실험>/runs/<정책 이름>/isaac/`: 에피소드 `.npz`(정책 보정 `policy_c`, 행동 `policy_action`, 관절 실측 포함), receiver가 읽는 시나리오 사본

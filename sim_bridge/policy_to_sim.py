@@ -53,9 +53,9 @@ FAMILIES = ('fillet_t', 'fillet_corner', 'butt_v', 'pipe_girth')
 FAMILY_KO = {'fillet_t': 'T 필릿', 'fillet_corner': '코너 필릿', 'butt_v': '맞대기 V홈', 'pipe_girth': '파이프 원주'}
 
 
-def load_policy(path: str):
+def load_policy(path: str, device: str = 'cpu'):
     from learning.evaluate import load_policy as _load
-    return _load(path)
+    return _load(path, device)
 
 
 def read_scenario(path: str) -> dict:
@@ -207,6 +207,7 @@ def main(argv=None):
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--policy', required=True, help="policy.pt 경로, 또는 규칙 기준선 'rule' / 'rule-noprescan'")
+    ap.add_argument('--policy-device', default='auto', help='정책을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
     ap.add_argument('--scenarios', help='시나리오 *.json 또는 에피소드 *.npz 폴더 (--report-only면 없어도 됨)')
     ap.add_argument('--split', default='test', help="이 나눔의 시나리오만 (train, val, test, all)")
     ap.add_argument('--only', help='이름에 이 문자열이 든 시나리오만 (예: pipe_)')
@@ -250,11 +251,12 @@ def main(argv=None):
                            scenarios=args.scenarios, split=args.split, only=args.only, per_family=args.per_family,
                            limit=args.limit, out=out, follower_urdf=args.follower_urdf,
                            follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
-                           seam_path=seam.config() if seam else 'scenario')
+                           seam_path=seam.config() if seam else 'scenario', policy_device=args.policy_device)
         if todo:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from expert_to_sim import SimLink, build_stepper, run_episode
-            policy = load_policy(args.policy)
+            policy = load_policy(args.policy, args.policy_device)
+            print(f'정책 장치: {getattr(policy, "device", "규칙 (torch 없음)")}')
             stepper = build_stepper(args.follower_config, args.follower_urdf)
             link = SimLink(args.listen, args.send, stepper.kin.nq)
             home = np.array([float(x) for x in args.home_q.split(',')])

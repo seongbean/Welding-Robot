@@ -252,7 +252,8 @@ def main(argv=None):
     ap.add_argument('--residual', help='잔차 모델 residual.pt (learning/train_residual.py)')
     ap.add_argument('--no-gate', action='store_true', help='잔차 게이트를 쓰지 않음 (늘 켬)')
     ap.add_argument('--no-spread', action='store_true', help='Diffusion 퍼짐 축소를 쓰지 않음')
-    ap.add_argument('--residual-device', default='cpu', help='잔차 모델을 돌릴 장치 (cpu, cuda, auto)')
+    ap.add_argument('--residual-device', default='auto', help='잔차 모델을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
+    ap.add_argument('--policy-device', default='auto', help='기본 정책을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
     ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     from seam_path import runtime as seam_runtime
@@ -287,17 +288,20 @@ def main(argv=None):
                        follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
                        full_cycle=args.full_cycle, inject=args.inject, residual=args.residual,
                        residual_sha256=paths.file_sha256(args.residual) if args.residual else None,
-                       seam_path=seam.config() if seam else 'scenario')
+                       seam_path=seam.config() if seam else 'scenario', policy_device=args.policy_device,
+                       residual_device=args.residual_device if args.residual else None)
     if not todo:
         return 0
 
     from expert_to_sim import SimLink, build_stepper, run_episode
-    policy = load_policy(args.policy)
+    policy = load_policy(args.policy, args.policy_device)
     residual = None
     if args.residual:
         from learning.residual_policy import ResidualPolicy
         residual = ResidualPolicy(args.residual, gate=not args.no_gate, spread=not args.no_spread,
                                   device=args.residual_device)
+    print(f'정책 장치: {getattr(policy, "device", "규칙 (torch 없음)")}'
+          + (f', 잔차 장치: {residual.device}' if residual else ''))
     stepper = build_stepper(args.follower_config, args.follower_urdf)
     link = SimLink(args.listen, args.send, stepper.kin.nq)
     keys = Keys()
