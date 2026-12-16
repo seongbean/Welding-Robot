@@ -213,7 +213,7 @@ class DepthRig:
         try:
             if settings is not None:
                 settings.set_bool(key, False)
-            self.rep.orchestrator.step(rt_subframes=1 + self.extra_renders, delta_time=0.0,
+            self.rep.orchestrator.step(rt_subframes=1, delta_time=0.0,
                                        pause_timeline=False, wait_for_render=True)
         except Exception as e:
             self.sync = False
@@ -247,6 +247,9 @@ class DepthRig:
             for k in range(1 + self.extra_renders + RETRY_RENDERS):   # 렌더 파이프라인 지연을 비움 (물리는 진행 안 함)
                 if self.sync:
                     if k < self.extra_renders:
+                        # 앞의 렌더는 숨기기·카메라 자세·렌더 제품 켜기 같은 USD 변경을 렌더러에 넘긴다.
+                        # 이것 없이 바로 step하면 숨긴 이음매 선이 영상에 남았다 (20261204-depth-section 4단계 필릿 틈새)
+                        world.render()
                         continue
                     self._render_sync(world)
                 else:
