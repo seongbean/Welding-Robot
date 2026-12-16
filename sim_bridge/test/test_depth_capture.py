@@ -82,6 +82,7 @@ def test_rig_conventions_and_files(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'omni.replicator.core', rep)
     from sim_bridge.depth_capture import DepthRig, scene_matrix
 
+    UsdGeom.Sphere.Define(stage, '/World/teleop_marker')      # 목표 마커 흉내
     T_wb = scene_matrix(stage, '/World/indy/link0')
     rig = DepthRig(stage, T_wb, str(tmp_path), dc.spec(dc.WRIST, period=0.5, roi=64), dc.FIXED,
                    hide_paths=['/World/teleop_marker'], settle_steps=3, log=lambda *a: None)
@@ -107,6 +108,9 @@ def test_rig_conventions_and_files(tmp_path, monkeypatch):
     rig.flush()
     # 숨겼던 프림은 세션 층 값만 지워 원래 상태로 돌아감 (그사이 루트 층에서 보이게 바꾼 것도 살아 있음)
     assert UsdGeom.Imageable(stage.GetPrimAtPath('/World/indy')).ComputeVisibility() == UsdGeom.Tokens.inherited
+    # 표시용 프림은 찍는 동안 내내 숨겨 둔다 (찍을 때만 숨기면 동기 캡처 영상에 남았음)
+    marker = stage.GetPrimAtPath('/World/teleop_marker')
+    assert UsdGeom.Imageable(marker).ComputeVisibility() == UsdGeom.Tokens.invisible
 
     w = dc.load_wrist(str(tmp_path / 'wrist' / 't_0001_r7.npz'))
     assert len(w['t']) == 2 and w['depth'].shape == (2, 64, 64)        # 40스텝(0.67 s), 0.5 s마다
