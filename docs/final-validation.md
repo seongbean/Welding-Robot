@@ -23,9 +23,11 @@
 | 정책 관측이 Isaac에서도 계산 단면(`part_errors.section_fit`, 실제 모재 면에서 점을 뽑음)이라 렌더 센서를 거치지 않음 | 렌더 센서 폐루프: receiver `--wrist-live` + 실행기 `--sensor render` (아래 절차 3). 운동학 사전 점검은 `--sensor raycast` |
 | 학습과 시험이 같은 오차 생성기·같은 범위에서 나옴 | 따로 뗀 최종 묶음(`make_scenarios --holdout`, 학습 묶음과 난수 열쇠가 겹치지 않음), 범위 2배 묶음(`--range-scale 2`), depth 노이즈 민감도(`--render-stereo`, `--render-dropout`) |
 | 정답과 채점이 같은 기하 모델 기준 | 측정 오차는 명령이 아니라 Isaac 관절 실측의 FK로 잼. 모델 자체의 틀림은 시뮬레이션 안에서 드러나지 않으므로 한계로 적음 |
-| 가상 작업자는 실제 오차(특권 정보)를 봄 | 잔차·공유 제어 결과에 실제 사람이 SO-102 리더로 Isaac 화면을 보고 개입한 세션을 같이 냄 |
+| 가상 작업자는 실제 오차(특권 정보)를 봄 | 잔차·공유 제어 결과에 실제 사람이 SO-102 리더로 Isaac 화면을 보고 개입한 세션을 같이 냄 (특권 없는 유일한 증거) |
+| 잔차가 배울 오차를 우리가 넣었으므로, 학습과 같은 값으로 시험하면 거의 당연히 통과 | 학습에 안 쓴 크기·방향의 치우침 묶음으로도 시험 (5단계) |
+| lockstep은 실행기가 답할 때까지 물리를 멈춰 추론이 느려도 드러나지 않음, 렌더와 추론이 GPU 하나를 나눠 씀 | 추론 지연을 렌더를 켠 같은 PC에서 따로 잼 (6단계) |
 | 렌더와 계산 단면의 가접 모양 차이 (Isaac 기본 캡슐은 계산 모델 타원보다 가접 끝에서 0.3~0.5 mm 높음) | 최종 검증은 receiver `--tack-shape ellipsoid`(반축 길이/2·높이·높이 = 계산 모델 `tack_height`와 같은 모양, 기본은 캡슐 그대로)로 돌림. 운동학 광선 추적은 `--raycast-tack-shape ellipsoid` |
-| 오차 범위에 실측 근거가 없음 | 범위마다 근거(카메라 사양, 지그·절단 공차, 문헌)를 적고, 범위 밖 묶음으로 넘쳤을 때의 성능을 같이 보고 |
+| 오차 범위에 실측 근거가 없음 | 범위를 감당한다고 약속하는 공차 사양으로 두고 항목마다 근거를 적음([공차 사양](tolerance-spec.md)), 범위 2배 묶음으로 넘쳤을 때의 성능을 같이 보고 |
 
 렌더 센서 쪽에서 이미 맞춘 것 (운동학 광선 추적으로 확인):
 
@@ -85,15 +87,23 @@
    - 가상 작업자, 운동학 광선 추적: `shared_kinematic --sensor raycast --cam-bias 0,0.5,1,0 --residual <residual.pt> --operator standard`
    - 실제 사람, Isaac: `shared_to_sim --sensor render --residual <residual.pt>`로 치우침 묶음을 (receiver는 3단계와 같게). 클러치는 키보드(`--clutch key`)를
      권장합니다 (SO-102 그리퍼는 쉴 때 클러치가 ON으로 읽힘).
-   - 보정 치우침은 학습 값(높이 0.5 mm, 작업각 1°) 묶음과, 학습과 다른 값 묶음(재보정 흉내, 예: 0,0.3,-0.7,0)을 나눠 봅니다.
-     에피소드마다 다른 치우침(시험 B)은 거짓 보정 확인용입니다.
+   - 보정 치우침은 학습 값(높이 0.5 mm, 작업각 1°) 묶음과, 학습과 다른 크기·방향 묶음(재보정 흉내, 예: 0,0.3,-0.7,0)을 나눠 봅니다.
+     학습과 같은 값만으로는 합격으로 보지 않습니다. 에피소드마다 다른 치우침(시험 B)은 거짓 보정 확인용입니다.
+   - 사람 세션: 실기에서 모으려던 실제 리더 개입(미세조정 20~50개, 비교 50~100개)은 Isaac 화면을 보고 리더로 개입한 세션으로 대신합니다.
+     잔차를 켠 세션과 끈 세션을 같은 시나리오로 모아 재개입 시간을 비교합니다. 작업자가 한 명이면 그 사실을 결과에 적습니다.
 
-6. **전체 주기**: `shared_to_sim --full-cycle --sensor render` 또는 `expert_to_sim --full-cycle`로 시편군마다 몇 개, 고장 주입
+6. **추론 지연**: Isaac receiver를 3단계처럼 렌더(`--wrist-live`, 고정 카메라)를 켜고 돌리는 동안, 같은 PC에서
+   `python -m learning.residual_experiment --exp <잔차 실험 ID> --stage latency`로 잔차 추론을 10 Hz로 불러 p99를 잽니다
+   (이 단계는 기록된 기본 정책 출력을 넣으므로 기본 정책 MLP 시간은 들어가지 않습니다).
+   lockstep 결과는 추론 시간을 드러내지 않으므로 이 값으로 판단합니다. 같은 시각 `nvidia-smi`로 GPU 메모리도 기록합니다
+   (렌더 캡처 중 GPU 메모리 부족으로 receiver가 멈춘 적이 있음, [20261217-seam-runtime](experiments/20261217-seam-runtime.md)).
+
+7. **전체 주기**: `shared_to_sim --full-cycle --sensor render` 또는 `expert_to_sim --full-cycle`로 시편군마다 몇 개, 고장 주입
    (`--inject`) 포함. 상태기계 임계값(`weld_cycle/config/cycle.yaml`)은 이 기록의 추종 오차·단면 분실 분포로 확정합니다.
 
-7. **간섭**: `python sim_bridge\clearance_check.py <3·6단계 기록 폴더> --follower-urdf C:\...\opti3.urdf`로 토치·팔 관통 여부.
+8. **간섭**: `python sim_bridge\clearance_check.py <3·7단계 기록 폴더> --follower-urdf C:\...\opti3.urdf`로 토치·팔 관통 여부.
 
-8. **기록**: `docs/experiments/<E>.md`에 결과를 적고 [실험 표](experiments/README.md) 맨 위에 한 줄.
+9. **기록**: `docs/experiments/<E>.md`에 결과를 적고 [실험 표](experiments/README.md) 맨 위에 한 줄.
 
 ## 합격 기준 (제안, 사용자 확정 필요)
 
@@ -104,7 +114,8 @@
 | 렌더 대 계산 | 같은 묶음 Isaac 측정 오차가 계산 단면보다 좌우·높이 0.1 mm, 작업각·진행각 0.3° 넘게 나빠지지 않음 (가접 구간은 따로) |
 | 분포 안 성능 | 시편군마다 보정 0 대비 좌우·높이 개선 60% 이상, 규칙 기준선보다 나쁘지 않음 |
 | 분포 밖 (`x2`) | 합격선 없이 보고 (완료율, 성공률, 개선율) |
-| 잔차 | 기존 채택 기준 (R1 대비 남은 오차 10% 또는 개입 시간 20% 감소, 거짓 보정 증가 없음, 실행 PC GPU p99 20 ms) |
+| 잔차 | 기존 채택 기준 (R1 대비 남은 오차 10% 또는 개입 시간 20% 감소, 거짓 보정 증가 없음)을 학습에 안 쓴 치우침 묶음과 Isaac 사람 세션에서도 만족 |
+| 추론 지연 | Isaac 렌더를 켠 같은 PC의 GPU에서 잔차 p99 20 ms 이하 (6단계) |
 | 간섭 | 토치·손목·팔 관통 0, 노즐 여유 5 mm 이상 |
 
 ## 알려진 차이 (렌더 센서 폐루프에 아직 남은 것)
@@ -120,11 +131,16 @@
 
 ## 오차 범위의 근거
 
-`sim_errors/config/part_errors.yaml`의 범위와 카메라 가정값(`sim_errors/depth_camera.py`)은 모두 가정치입니다. 실측으로 맞추는 계획이
-없어졌으므로, 범위마다 근거(카메라 사양서, 지그·절단·가접 공차, 문헌)를 적고 근거가 약한 항목은 `x2` 묶음 결과로 여유를 봅니다.
-근거를 적는 일은 아직 남아 있습니다.
+`sim_errors/config/part_errors.yaml`의 범위와 카메라 가정값(`sim_errors/depth_camera.py`)은 실측으로 맞추는 계획이 없어졌으므로,
+이 로봇이 감당한다고 약속하는 공차 사양으로 둡니다. 항목별 범위와 근거 후보는 [공차 사양](tolerance-spec.md)에 있고, 지금은 모두
+`가정` 상태입니다. 최종 결과는 "이 사양 안에서 이 성능"으로 적고, 근거가 약한 항목은 `x2` 묶음 결과로 여유를 봅니다.
+
+## 결과에 따라 할 일
+
+- 렌더 대 계산 합격선을 넘거나, `x2` 묶음에서 보정 0보다 나빠지는 축이 있거나, 공차 사양의 범위를 바꾸면 기본 정책 base-v2를 학습합니다
+  ([설계 결정](design-decisions.md) "기본 정책 고정"의 재학습 기준). 렌더 단면으로 학습하지는 않습니다(같은 문서 "학습 센서와 시험 센서").
 
 ## 관련 문서
 
-[설계 결정](design-decisions.md) · [아키텍처](architecture.md) · [잔차 모방학습 정책 설계](residual-imitation.md) ·
+[설계 결정](design-decisions.md) · [아키텍처](architecture.md) · [공차 사양](tolerance-spec.md) · [잔차 모방학습 정책 설계](residual-imitation.md) ·
 [렌더 depth 단면 비교](experiments/20261204-depth-section.md) · [최종 묶음 운동학 점검](experiments/20261217-final-sensing.md) · [sim_errors/wrist_sensing.py](../sim_errors/wrist_sensing.py)
