@@ -79,7 +79,7 @@ def name_seed(name: str, seed: int = 0) -> int:
 
 
 def run_episode(policy, scn: dict, human_cfg: dict, operator='standard', sensor_seed: int = 0,
-                op_seed: int = 0, residual=None, dt: float = 0.01, residual_off_s: float = 3.0, seam=None,
+                op_seed: int = 0, residual=None, dt: float = 0.01, residual_off_s: float = 0.0, seam=None,
                 name: str = '') -> tuple[Recorder, str, dict]:
     """운동학 공유 제어 한 에피소드. operator: 성격 이름(make_style), OperatorStyle, 또는 'none'.
     seam: seam_path.runtime.SeamPathSource면 추정 경로를 이음매 경로 모듈로 (name = 시나리오 이름).
@@ -167,7 +167,7 @@ def _job(job: dict) -> dict:
     scn = job['scn']
     t0 = time.time()
     rec, result, op_cfg = run_episode(_WORKER[path], scn, job['human'], job['operator'], job['sensor_seed'],
-                                      job['op_seed'], residual=res, residual_off_s=job.get('residual_off', 3.0),
+                                      job['op_seed'], residual=res, residual_off_s=job.get('residual_off', 0.0),
                                       seam=job.get('seam'), name=job['name'])
     out = os.path.join(job['out'], job['name'] + ('.npz' if result == 'done' else '.failed.npz'))
     timing = None
@@ -176,7 +176,7 @@ def _job(job: dict) -> dict:
         timing = timing_summary(res.timings)
     rec.save(out, scn, result=result, runner='kinematic_shared', policy=path, policy_sha256=job['sha256'],
              policy_tag=job['tag'], residual=res_cfg, residual_sha256=job.get('residual_sha256'),
-             residual_timing=timing, residual_off_s=job.get('residual_off', 3.0), sensor_seed=job['sensor_seed'],
+             residual_timing=timing, residual_off_s=job.get('residual_off', 0.0), sensor_seed=job['sensor_seed'],
              operator=op_cfg,
              operator_spec=job['operator'], op_seed=job['op_seed'], human=job['human'],
              cam_bias=cam_bias(scn).tolist())
@@ -295,8 +295,8 @@ def main(argv=None):
     ap.add_argument('--residual', help='잔차 모델 residual.pt (learning/train_residual.py)')
     ap.add_argument('--no-gate', action='store_true', help='잔차 게이트를 쓰지 않음 (늘 켬)')
     ap.add_argument('--no-spread', action='store_true', help='Diffusion 퍼짐 축소를 쓰지 않음')
-    ap.add_argument('--residual-off', type=float, default=3.0,
-                    help='오프셋 초기화 버튼 뒤 잔차를 끄는 시간 [s] (기본 3, 0이면 초기화가 사람 오프셋만 지움)')
+    ap.add_argument('--residual-off', type=float, default=0.0,
+                    help='오프셋 초기화 버튼 뒤 잔차를 끄는 시간 [s] (기본 0 = 초기화는 사람 오프셋만 지움, 3 = 예전 규칙)')
     ap.add_argument('--operator', default='standard',
                     help='가상 작업자 성격: standard | eager | lazy | random | mix:eager,lazy | none (개입 없음)')
     ap.add_argument('--seed', type=int, default=0, help='작업자 난수 시드 (시나리오 이름과 섞음)')

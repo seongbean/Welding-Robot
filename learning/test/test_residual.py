@@ -118,7 +118,7 @@ def test_train_and_experiment_pipeline(tmp_path, monkeypatch):
     write_batch(X / 'batch')
     exp_main(['--exp', '20990101-res', '--policy', 'rule', '--base-tag', '', '--train-pick', '1', '--val-pick', '1',
               '--test-pick', '1', '--sizes', '2', '--seeds', '0', '--op-sizes', '2', '--judge-sizes', '2',
-              '--op-residual-off', '3,0', '--latency-device', 'cpu', '--latency-calls', '12', '--latency-warmup', '2',
+              '--op-residual-off', '0,3', '--latency-device', 'cpu', '--latency-calls', '12', '--latency-warmup', '2',
               '--latency-period', '0.01',
               '--jobs', '1', '--steps-scale', '0.002'])
     assert (X / 'runs' / 'diffusion_n2_s0' / 'residual.pt').exists()
@@ -127,8 +127,10 @@ def test_train_and_experiment_pipeline(tmp_path, monkeypatch):
     rep = json.loads((X / 'runs' / 'mlp_n2_s0' / 'replay_test_B.json').read_text(encoding='utf-8'))
     assert rep['n'] == 2 and 'res_harm_frac' in rep['groups']['all']
     assert (X / 'runs' / 'chunk_mlp_n2_s0' / 'test_A_op' / 'eval_shared.json').exists()
-    _, _, meta0 = load_episode(str(next((X / 'runs' / 'act_n2_s0' / 'test_A_op_off0').glob('*.npz'))))
-    assert meta0['residual_off_s'] == 0 and meta0['residual']['model'] == 'act'
+    _, _, meta0 = load_episode(str(next((X / 'runs' / 'act_n2_s0' / 'test_A_op').glob('*.npz'))))
+    assert meta0['residual_off_s'] == 0 and meta0['residual']['model'] == 'act'     # 기본: 초기화는 사람 몫만
+    _, _, meta3 = load_episode(str(next((X / 'runs' / 'act_n2_s0' / 'test_A_op_off3').glob('*.npz'))))
+    assert meta3['residual_off_s'] == 3
     summary = json.loads((X / 'residual_summary.json').read_text(encoding='utf-8'))
     assert 'diffusion_n2' in summary['verdict']
     lat = json.loads((X / 'runs' / 'diffusion_n2_s0' / 'latency_cpu.json').read_text(encoding='utf-8'))

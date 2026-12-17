@@ -16,8 +16,10 @@ docs/architecture.md "사람 개입"의 구현이다. 로봇 목표 보정 = 기
   돌아도 리더를 위로 들면 모재에서 멀어진다.
 - SharedDriver: learning.policy_driver.PolicyDriver에 사람 보정과 (선택) 잔차 모델을 더한 구동기.
   잔차 + 사람 보정 합계를 다시 축별 한도로 자르고 변화율을 제한한다 (docs/residual-imitation.md "안전 제한" 4·5).
-  잔차 사건(에피소드 시작, 오프셋 초기화 버튼, 진행도 건너뜀)에 잔차 모델의 reset()을 부르고, 초기화 버튼 뒤
-  residual_off_s초 동안 잔차를 끈다 (1초 램프). 기록에 잔차 학습 정답과 개입 표시를 남긴다 (아래 RECORD_FIELDS).
+  잔차 사건(에피소드 시작, 오프셋 초기화 버튼, 진행도 건너뜀, 잔차 끄기·켜기)에 잔차 모델의 reset()을 부른다.
+  오프셋 초기화 버튼은 사람 몫만 지운다 (기본 residual_off_s = 0. 2026-12-17 사용자 결정, 예전 규칙은 residual_off_s = 3).
+  잔차를 끄는 것은 따로: residual_enabled()가 False인 동안 잔차를 0으로 내린다 (1초 램프, 다시 켤 때까지).
+  기록에 잔차 학습 정답과 개입 표시를 남긴다 (아래 RECORD_FIELDS).
   human_input에 wants_context = True가 있으면 매 주기 문맥(진행도, 토치 포즈, 정답 경로 대비 토치 어긋남)을 넘긴다
   (가상 작업자 learning/virtual_operator.py).
 - residual_frames: 공유 제어 기록 → 잔차 모델 학습 프레임 (정책 주기 10 Hz, 정답 = 기본 정책 위에 실제로 적용된
@@ -36,7 +38,7 @@ from .features import make_obs, torch_offset
 from .policy_driver import PolicyDriver
 
 HUMAN_AXES = ('lateral', 'height', 'work', 'travel')
-RESIDUAL_EVENTS = {'start': 1, 'reset': 2, 's_jump': 3}   # 기록 residual_event 값 (0 = 사건 없음)
+RESIDUAL_EVENTS = {'start': 1, 'reset': 2, 's_jump': 3, 'off': 4, 'on': 5}   # 기록 residual_event 값 (0 = 사건 없음)
 
 # 공유 제어 기록에 더하는 필드 (주기마다 한 행)
 RECORD_FIELDS = {
@@ -47,8 +49,9 @@ RECORD_FIELDS = {
     'residual_pre': '잔차 실행기의 게이트·퍼짐 축소 전 값 (실행기가 pre를 내면, 아니면 residual_raw와 같음)',
     'residual_gate': '잔차 모델이 낸 게이트 확률 (내지 않으면 nan)',
     'residual_spread': '잔차 모델이 낸 축별 샘플 퍼짐 (내지 않으면 nan)',
-    'residual_scale': '잔차 배율 0~1 (오프셋 초기화 뒤 residual_off_s초 동안 0, 1초 램프)',
-    'residual_event': '이 주기의 잔차 사건 1 = 에피소드 시작, 2 = 오프셋 초기화, 3 = 진행도 건너뜀 (0 = 없음)',
+    'residual_scale': '잔차 배율 0~1 (작업자가 잔차를 끈 동안, 또는 residual_off_s > 0이면 오프셋 초기화 뒤 그 시간 동안 0, 1초 램프)',
+    'residual_enabled': '작업자 잔차 스위치 (False = 작업자가 잔차를 끔)',
+    'residual_event': '이 주기의 잔차 사건 1 = 에피소드 시작, 2 = 오프셋 초기화, 3 = 진행도 건너뜀, 4 = 잔차 끔, 5 = 잔차 켬 (0 = 없음)',
     'human_c': '적용 중인 사람 보정 = 유지 오프셋 + 클러치 중 변화량 (초기화 뒤 0)',
     'shared_c': '기본 정책 위에 실제로 더한 보정 = residual_c + human_c를 한도로 자르고 변화율을 제한한 값. 잔차 모델 정답',
     'shared_clip': '합계 한도에 잘린 양 = residual_c + human_c − 한도 안 값',
@@ -153,12 +156,15 @@ class SharedDriver(PolicyDriver):
       human_input.record()가 있으면 그 dict를 매 주기 기록에 더한다.
     residual(obs, base_c) → 보정 4개, 또는 dict {'c': 4개, 'gate': 확률, 'spread': 4개} (없으면 0). 기본 정책과 같은
       10 Hz로 부른다. reset()이 있으면 잔차 사건마다 부른다 (묶음 버퍼 비우기).
-    residual_off_s: 오프셋 초기화 버튼 뒤 잔차를 끄는 시간 [s]. 끄고 켤 때 human.reset_time초 램프.
+    residual_off_s: 오프셋 초기화 버튼 뒤 잔차를 끄는 시간 [s]. 기본 0 = 초기화는 사람 몫만 지움 (3이면 예전 규칙).
+    residual_enabled(): 매 주기 불러 False면 잔차를 끈다 (작업자 잔차 끄기 키). 없으면 늘 켬.
+      끄고 켤 때 human.reset_time초 램프, 바뀔 때 잔차 사건 off·on.
     jump_mm: 진행도가 바깥에서 이보다 크게 바뀌면(넘겨받았다 돌려줌) 진행도 건너뜀 사건.
     stop_requested(): True면 에피소드를 멈춘다 (기록은 끝나지 않은 실행으로 남김)."""
 
     def __init__(self, policy, model, expert, human: HumanCorrection, human_input, residual=None,
-                 stop_requested=None, residual_off_s: float = 3.0, jump_mm: float = 2.0, **kw):
+                 stop_requested=None, residual_off_s: float = 0.0, jump_mm: float = 2.0, residual_enabled=None,
+                 **kw):
         super().__init__(policy, model, expert, **kw)
         self.human, self.human_input = human, human_input
         self.with_ctx = bool(getattr(human_input, 'wants_context', False))
@@ -173,6 +179,8 @@ class SharedDriver(PolicyDriver):
         self.res_spread = np.full(4, np.nan)
         self.res_scale = 1.0
         self.res_off_until = -math.inf
+        self.residual_enabled = residual_enabled
+        self.res_on = True
         self.shared = np.zeros(4)
         self.event = 0
         self.s_expect: float | None = None
@@ -180,11 +188,12 @@ class SharedDriver(PolicyDriver):
         self.residual_event('start')
 
     def residual_event(self, kind: str) -> None:
-        """잔차 사건: 잔차 모델의 묶음 버퍼를 비우고(reset) 기록에 남긴다. 'reset'이면 잔차를 residual_off_s초 끈다."""
+        """잔차 사건: 잔차 모델의 묶음 버퍼를 비우고(reset) 기록에 남긴다. 'reset'이면 잔차를 residual_off_s초 끈다
+        (기본 0이면 끄지 않음)."""
         self.event = RESIDUAL_EVENTS[kind]
         if self.residual is not None and hasattr(self.residual, 'reset'):
             self.residual.reset()
-        if kind == 'reset':
+        if kind == 'reset' and self.residual_off_s > 0:
             self.res_off_until = self.t + self.residual_off_s
 
     def _residual(self, obs: np.ndarray) -> None:
@@ -229,10 +238,15 @@ class SharedDriver(PolicyDriver):
         T_leader, clutch, reset, aux = hin
         if reset:
             self.residual_event('reset')
+        if self.residual_enabled is not None:
+            on = bool(self.residual_enabled())
+            if on != self.res_on:
+                self.res_on = on
+                self.residual_event('on' if on else 'off')
         h = self.human.step(dt, T_leader, clutch, reset)
         hc = self.human
-        # 잔차 배율: 초기화 뒤 꺼짐 구간이면 0으로, 아니면 1로 (사람 초기화와 같은 램프)
-        want_scale = 0.0 if self.t < self.res_off_until else 1.0
+        # 잔차 배율: 작업자가 껐거나 초기화 뒤 꺼짐 구간이면 0으로, 아니면 1로 (사람 초기화와 같은 램프)
+        want_scale = 0.0 if (not self.res_on or self.t < self.res_off_until) else 1.0
         ramp = dt / max(hc.reset_time, 1e-6)
         self.res_scale = float(np.clip(want_scale, self.res_scale - ramp, self.res_scale + ramp))
         self.res_c = self.res_raw * self.res_scale
@@ -252,6 +266,7 @@ class SharedDriver(PolicyDriver):
                        'base_c': self.base_c.copy(), 'residual_c': self.res_c.copy(), 'human_c': h,
                        'residual_raw': self.res_raw.copy(), 'residual_pre': self.res_pre.copy(), 'residual_gate': self.res_gate,
                        'residual_spread': self.res_spread.copy(), 'residual_scale': self.res_scale,
+                       'residual_enabled': self.res_on,
                        'residual_event': self.event, 'shared_c': self.shared.copy(), 'shared_clip': total - want,
                        'human_held': hc.held.copy(), 'human_live': hc.live.copy(), 'leader_delta': hc.raw.copy(),
                        'clutch': bool(clutch), 'reset_active': hc.resetting, 'reset_event': bool(reset),
@@ -305,7 +320,7 @@ def residual_frames(rows: dict, pre_drop_s: float = 2.0) -> dict:
     기록에 shared_c(합계 한도·변화율 제한 뒤 값)가 있으면 그것이 정답이다 (없는 옛 기록은 residual_c + human_c).
     residual_c (n,4) 그 주기의 잔차 출력 (기록에 없으면 0), clutch (n,), human (n,) 정답이 0이 아님,
     keep (n,) = 클러치를 누르기 직전 pre_drop_s 초가 아님 (사람이 어긋남을 보고도 아직 손대지 않은 구간이라
-    정답이 틀릴 수 있음), residual_off (n,) = 오프셋 초기화 뒤 잔차를 끈 구간 (정답은 사람이 알린 "보정 필요 없음"),
+    정답이 틀릴 수 있음), residual_off (n,) = 잔차 배율이 1 아래인 구간 (작업자가 잔차를 껐거나, 예전 규칙의 초기화 뒤 끔),
     t (n,). 전체 사이클 기록은 용접 단계 행만 쓴다."""
     rows = weld_phase_rows(rows)
     tick = np.asarray(rows['policy_tick']).astype(bool)

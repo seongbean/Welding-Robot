@@ -23,8 +23,8 @@ docs/residual-imitation.md "평가 계획"과 Claude Doc "잔차 모델이 학�
      관측을 바꾸지 않아 작업자 없는 닫힌 루프와 같다 (test_residual.py가 확인). 모든 모델·크기·시드에 한다.
      → runs/<run>/replay_test_A.json, replay_test_B.json
    - 시험 A 작업자 있음: 잔차를 켜고 가상 작업자가 다시 개입하는 닫힌 루프 (--op-sizes × --op-seeds만, 오래 걸림)
-     → runs/<run>/test_A_op/ (기록, eval_shared.json). --op-residual-off 3,0이면 초기화 버튼 뒤 잔차를 끄지 않는
-     변형도 돈다 (→ test_A_op_off0/).
+     → runs/<run>/test_A_op/ (기록, eval_shared.json). 오프셋 초기화는 사람 몫만 지운다 (기본, 2026-12-17 결정).
+     --op-residual-off 0,3이면 초기화 뒤 잔차를 3초 끄던 예전 규칙도 돈다 (→ test_A_op_off3/).
 4. latency: 제어 장치에서 잔차 한 번 부르는 시간. --judge-sizes × 첫 시드 모델을 --latency-device(기본 auto =
    CUDA 있으면 GPU)에 올려 R0 시험 A 관측을 10 Hz 주기(--latency-period)로 --latency-calls번 넣는다 (앞
    --latency-warmup번은 버림). 입력 복사·결과 동기화 포함. → runs/<run>/latency_<cuda|cpu>.json
@@ -69,8 +69,8 @@ def run_name(model: str, n: int, seed: int) -> str:
 
 
 def op_dir(off: float) -> str:
-    """작업자 닫힌 루프 폴더: 초기화 뒤 잔차 끄는 시간이 기본(3초)이면 test_A_op, 아니면 test_A_op_off<초>."""
-    return 'test_A_op' if off == 3.0 else f'test_A_op_off{off:g}'
+    """작업자 닫힌 루프 폴더: 초기화 뒤 잔차 끄는 시간이 기본(0 = 사람 몫만 지움)이면 test_A_op, 아니면 test_A_op_off<초>."""
+    return 'test_A_op' if off == 0.0 else f'test_A_op_off{off:g}'
 
 
 def sh(cmd: list[str], log: str | None = None) -> None:
@@ -244,7 +244,7 @@ def summary_period(summary: dict) -> str:
 
 
 def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, args_desc: str,
-                 op_offs=(3.0,)) -> tuple[str, dict]:
+                 op_offs=(0.0,)) -> tuple[str, dict]:
     runs = os.path.join(X, 'runs')
     r0 = {k: load_json(os.path.join(runs, 'R0', f'replay_{k}.json')) for k in ('test_A', 'test_B')}
     r0_op = load_json(os.path.join(runs, 'R0', 'test_A_op', 'eval_shared.json'))
@@ -317,7 +317,8 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
 
     Aop = summary['R0']['test_A_op']
     L += ['## 시험 A, 가상 작업자가 잔차 위에서 다시 개입 (닫힌 루프)', '',
-          '초기화 뒤 끔 = 작업자가 오프셋 초기화 버튼을 누른 뒤 잔차를 끄는 시간 (설계 기본 3초).', '',
+          '초기화 뒤 끔 = 작업자가 오프셋 초기화 버튼을 누른 뒤 잔차를 끄는 시간 (기본 0 = 초기화는 사람 몫만 지움, '
+          '3 = 예전 규칙).', '',
           '| 모델 | 학습 수 | 시드 | 초기화 뒤 끔 s | 좌우 | 높이 | 작업각 | 진행각 | 클러치/에피소드 | 쥔 시간 % | 초기화/에피소드 |',
           '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
     if Aop:
@@ -458,8 +459,9 @@ def main(argv=None):
     ap.add_argument('--seeds', default='0,1,2')
     ap.add_argument('--op-sizes', default='50,100', help='작업자 닫힌 루프를 돌릴 학습 수')
     ap.add_argument('--op-seeds', default='0', help='작업자 닫힌 루프를 돌릴 시드')
-    ap.add_argument('--op-residual-off', default='3',
-                    help='작업자 닫힌 루프에서 초기화 버튼 뒤 잔차를 끄는 시간 [s], 쉼표로 여럿 (기본 3 = 설계값)')
+    ap.add_argument('--op-residual-off', default='0',
+                    help='작업자 닫힌 루프에서 초기화 버튼 뒤 잔차를 끄는 시간 [s], 쉼표로 여럿 (기본 0 = 사람 몫만 지움, '
+                         '0,3이면 예전 규칙도)')
     ap.add_argument('--judge-sizes', default='50,100')
     ap.add_argument('--jobs', type=int, default=8, help='에피소드 병렬 프로세스 수')
     ap.add_argument('--train-jobs', type=int, default=1, help='동시에 학습할 모델 수 (GPU면 1)')

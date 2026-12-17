@@ -17,7 +17,8 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
 조작 (이 터미널에 포커스. Windows는 키 하나씩, 다른 OS는 키 + Enter)
   s = 시작 트리거 (로봇을 시작 자세에 놓은 뒤 누르면 용접 시작)   n = 이 시나리오 건너뜀
   클러치: --clutch grip(기본) = 리더 그리퍼를 쥐고 있는 동안 ON (값이 --grip-on 아래), --clutch key = c로 켜고 끔
-  r = 오프셋 초기화 (유지 오프셋을 --reset-time 초 동안 0으로)   q = 지금 에피소드 멈춤 (대기 중이면 전체 종료)
+  r = 오프셋 초기화 (사람 유지 오프셋만 --reset-time 초 동안 0으로, 잔차는 그대로)   q = 지금 에피소드 멈춤 (대기 중이면 전체 종료)
+  o = 잔차 끄기/켜기 (--residual일 때. 1초 램프, 다시 누를 때까지 유지, 다음 에피소드에도 이어짐)
 
 - 리더 매핑: 클러치 ON 순간 대비 리더 끝 변화를 이음매 좌표로 바로 읽는다 (리더 베이스 x = 진행, y = 좌우, z = 높이,
   --leader-to-seam-rpy로 돌림). 좌우·높이 = 위치 × --pos-scale, 작업각·진행각 = x·y축 회전 × --ang-scale.
@@ -252,6 +253,8 @@ def main(argv=None):
     ap.add_argument('--residual', help='잔차 모델 residual.pt (learning/train_residual.py)')
     ap.add_argument('--no-gate', action='store_true', help='잔차 게이트를 쓰지 않음 (늘 켬)')
     ap.add_argument('--no-spread', action='store_true', help='Diffusion 퍼짐 축소를 쓰지 않음')
+    ap.add_argument('--residual-off', type=float, default=0.0,
+                    help='오프셋 초기화 뒤 잔차도 끄는 시간 [s] (기본 0 = 초기화는 사람 몫만, 3 = 예전 규칙)')
     ap.add_argument('--residual-device', default='auto', help='잔차 모델을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
     ap.add_argument('--policy-device', default='auto', help='기본 정책을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
     ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
@@ -312,6 +315,7 @@ def main(argv=None):
     scn_dir = os.path.join(out, 'scenarios')
     os.makedirs(scn_dir, exist_ok=True)
     quit_all = False
+    res_switch = {'on': True}       # 작업자 잔차 스위치 (o 키), 에피소드를 넘어 유지
     try:
         for k, (name, scn) in enumerate(todo, 1):
             scn_path = os.path.join(scn_dir, name + '.json')
@@ -338,11 +342,18 @@ def main(argv=None):
                 T, aux = leader.latest()
                 return T, clutch.update(aux), keys.take('r'), aux
 
+            def residual_enabled():
+                if keys.take('o'):
+                    res_switch['on'] = not res_switch['on']
+                    print(f'\n  잔차 {"켬" if res_switch["on"] else "끔"} (o로 다시 바꿈)', flush=True)
+                return res_switch['on']
+
             def log(msg, **kw):
                 if msg.startswith('\r') and kw.get('end') == '':
                     h = human.applied
                     msg = (msg[:msg.rfind('|')] + f'| 클러치 {"ON " if clutch.state else "OFF"} 사람 좌우 {h[0]:+4.1f} '
-                           f'높이 {h[1]:+4.1f} mm 각 {h[2]:+4.1f}/{h[3]:+4.1f}°' + (' 초기화' if human.resetting else ''))
+                           f'높이 {h[1]:+4.1f} mm 각 {h[2]:+4.1f}/{h[3]:+4.1f}°' + (' 초기화' if human.resetting else '')
+                           + ('' if residual is None or res_switch['on'] else ' 잔차 OFF'))
                 print(msg, **kw)
 
             t1 = time.time()
@@ -354,15 +365,18 @@ def main(argv=None):
 
                 def make_driver(m, e, seed=seed, human=human, cyc=cyc):
                     cyc['drv'] = make_cycle(
-                        m, e, weld_factory=lambda m2, e2: SharedDriver(policy, m2, e2, human, human_input,
-                                                                      residual=residual, sensor_seed=seed),
+                        m, e, weld_factory=lambda m2, e2: SharedDriver(
+                            policy, m2, e2, human, human_input, residual=residual, sensor_seed=seed,
+                            residual_off_s=args.residual_off,
+                            residual_enabled=residual_enabled if residual is not None else None),
                         inputs=KeyInputs(keys), faults=FaultPlan.from_specs(args.inject))
                     return cyc['drv']
                 start = None
             else:
                 def make_driver(m, e, seed=seed, human=human):
                     return SharedDriver(policy, m, e, human, human_input, residual=residual, sensor_seed=seed,
-                                        stop_requested=lambda: keys.take('q'))
+                                        stop_requested=lambda: keys.take('q'), residual_off_s=args.residual_off,
+                                        residual_enabled=residual_enabled if residual is not None else None)
                 start = wait_start
             rec, scn_out, result = run_episode(
                 link, stepper, scn, scn_path, home_q=home, sensor_seed=seed, reset_id=base_id + k,
@@ -381,6 +395,7 @@ def main(argv=None):
                          residual=residual.config() if residual is not None else None,
                          residual_sha256=paths.file_sha256(args.residual) if args.residual else None,
                          residual_timing=timing_summary(residual.timings) if residual is not None else None,
+                         residual_off_s=args.residual_off,
                          sensor_seed=seed,
                          leader='mock' if args.mock else args.port, clutch_source=args.clutch, human=human_cfg,
                          **extra)
