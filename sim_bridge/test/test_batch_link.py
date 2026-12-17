@@ -40,10 +40,16 @@ class FakeReceiver(threading.Thread):
         self.seq, self.last_ack, self.locked, self.reset_id = 0, None, False, None
         self.lockstep = lockstep
         self.scenarios, self.resets, self.stop = [], 0, False
+        self.last_msg = {}
         self.pause_at = None          # 이 seq에서 0.3초 멈춤 (Isaac 끊김 흉내)
+
+    def extra_reply(self) -> dict:
+        """답장에 더할 필드 (하위 클래스가 씀, 예: 손목 depth 알림)."""
+        return {}
 
     def handle(self, data):
         msg = json.loads(data.decode())
+        self.last_msg = msg
         sc = (msg.get('scene') or {}).get('scenario')
         if sc and (not self.scenarios or self.scenarios[-1] != sc):
             self.scenarios.append(sc)
@@ -82,7 +88,7 @@ class FakeReceiver(threading.Thread):
             self.q = self.q + 0.6 * (self.target - self.q)
             self.seq += 1
             self.sock.sendto(json.dumps({'q': self.q.tolist(), 'seq': self.seq, 't': self.seq * DT,
-                                         'reset_id': self.reset_id}).encode(), self.reply)
+                                         'reset_id': self.reset_id, **self.extra_reply()}).encode(), self.reply)
             if not self.locked:
                 time.sleep(0.0005)
 

@@ -157,6 +157,16 @@ python -m learning.residual_experiment --exp %E% --jobs 8
 - 학습 하나: `python -m learning.train_residual <기록 폴더> --val <검증 폴더> --model diffusion --max-train 50 --exp %E%`.
   GPU가 있으면 쓴다(`--device`). CPU에서 ACT는 단계당 약 0.08초, Diffusion 약 0.09초(4코어).
 
+### 최종 검증 (Isaac, 렌더 센서)
+
+최종 검증은 Isaac에서 하고, 관측도 렌더 손목 depth로 만든다. 절차·합격 기준은 [docs/final-validation.md](../docs/final-validation.md).
+
+- 최종 묶음 (학습과 겹치지 않음, 나눔 `final`): `python -m sim_errors.make_scenarios --batch --holdout --family <군> --counts 0,0,15,5 --exp %E%`,
+  범위 2배는 `--suite x2 --range-scale 2`.
+- 운동학 사전 점검: `python -m learning.shared_kinematic --policy <policy.pt> --base-tag base-v1 --scenarios outputs\experiments\%E%\batch
+  --split final --operator none --sensor raycast --raycast-tack-shape ellipsoid --run base-v1-raycast --exp %E% --jobs 8` (`--sensor computed`와 나란히).
+- Isaac: receiver `--exp %E% --wrist-live --depth-period 0.1 --tack-shape ellipsoid`, 실행기 `sim_bridge\policy_to_sim.py ... --split final --sensor render --seam-path capture`.
+
 ## 실험 결과
 
 실험별 결과 기록은 [docs/experiments/](../docs/experiments/README.md)로 옮겼습니다 (2026-11-25).
@@ -164,7 +174,7 @@ python -m learning.residual_experiment --exp %E% --jobs 8
 ## 다음 단계
 
 - DAgger는 보류했다(사용자 결정). 지금 관측에서는 정책 출력이 다음 관측을 거의 바꾸지 않아([수량·섭동 비교](../docs/experiments/20261118-t-quantity-perturb.md)) 시뮬 DAgger로 얻을 것이 적다. Isaac 닫힌 루프에서도 명령 오차가 운동학과 같았다([20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)). 카메라 시야가 토치를 따라 움직이는 효과를 모델링하거나, 정책 출력에 따라 바뀌는 입력을 넣을 때 다시 본다.
-- 실제 depth 카메라로 시연 시편 단면을 재서 점 노이즈·측정 구멍 값을 맞추고, V홈에서 판 윗면 단차 측정이 되는지 확인한다. 시작 구간 스캔 자세의 노이즈도 따로 잰다.
+- 최종 검증이 Isaac이라 실제 depth 카메라 측정은 범위 밖이다. 센서 노이즈는 렌더 센서 `--render-stereo`·`--render-dropout`으로 민감도만 본다.
 - 이전 Isaac 기록은 `python -m sim_errors.resense`로 지금 센서 설정(스캔 포함)을 넣은 뒤 다시 변환한다.
 - Isaac 기록(코너·V홈·파이프 1/5 묶음, [20261124-isaac-4fam](../docs/experiments/20261124-isaac-4fam.md))으로 학습·평가해 운동학 결과와 비교.
 - 공용 MLP의 Isaac 닫힌 루프는 끝났다(시험 240개 모두 완료, 명령 오차 = 운동학, 뚫음 없음, [20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)). 남은 것: 같은 실행기로 규칙 기준선.

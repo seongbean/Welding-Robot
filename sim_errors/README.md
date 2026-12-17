@@ -10,8 +10,9 @@ Isaac Sim에서 모재 오차를 용접 전·중·후로 나눠 분포로 주입
 | `depth_camera.py` | 손목·고정 depth 카메라 가정값(D405급·D435급), 장착 자세, depth ↔ 점군, 기록 파일 형식 (numpy만, Isaac 파이썬에서도 import) |
 | `depth_section.py` | 렌더 depth 점군 → 단면(계산 단면과 같은 평면 맞춤), numpy 광선 추적(시험·기준용) |
 | `compare_depth.py` | 렌더 depth 단면 vs 계산 단면 비교 (`python -m sim_errors.compare_depth`), Isaac 없는 합성 기록 |
+| `wrist_sensing.py` | 렌더 손목 depth를 정책 관측(단면)으로 쓰는 센서: Isaac 실시간 파일(`--sensor render`), numpy 광선 추적(`--sensor raycast`), 최종 검증용 ([docs/final-validation.md](../docs/final-validation.md)) |
 | `expert.py` | 규칙 전문가: 접근 → 하강 → 용접(위빙) → 후퇴 토치 목표와 정답. 용접 구간만 모드, 직선 모드, 시작 어긋남, 실행 섭동 |
-| `make_scenarios.py` | 시나리오 JSON N개 생성과 정답 크기 분포 요약, 오차별 단독 검증 시나리오(`--single`), 학습용 묶음(`--batch`) |
+| `make_scenarios.py` | 시나리오 JSON N개 생성과 정답 크기 분포 요약, 오차별 단독 검증 시나리오(`--single`), 학습용 묶음(`--batch`), 최종 검증 묶음(`--batch --holdout`, `--range-scale`) |
 | `episode.py` | 기록(.npz) 저장 공통 부분, Isaac 없이 도는 운동학 에피소드(완벽 추종 가정) |
 | `check_episode.py` | 에피소드 기록(.npz) 점검 8항목과 그래프 |
 | `../sim_bridge/expert_to_sim.py` | 규칙 전문가 → opti3 IK → Isaac Sim, 에피소드 하나 기록(.npz) |
@@ -203,8 +204,19 @@ Isaac 없이 흐름만: `python -m sim_errors.compare_depth outputs/scratch/dept
 맞춘 바닥·웹 면이 명목에서 20° 넘게 돌아가면 엉뚱한 면을 잡은 것으로 보고 값을 내지 않는다(`bad_fit`).
 틈새는 필릿 = 웹 면 맨 아래의 바닥 평면 위 높이(영상 줄마다 픽셀 반 칸 보정), 맞대기 = 판마다 개선 면과 "윗면을 CAD 홈 깊이만큼
 내린 면"이 만나는 루트 끝 사이 거리(루트 쪽이 가려져도 됨, 윗면이 안 보이면 개선 면 맨 아래 점)다.
-가접은 두 면 밖으로 솟은 뿌리선 근처 점 높이로 따로 잰다. 비교표의 높이는 양쪽 모두 가접을 뺀 값이다(합성 기록은 가접을 그리지
-않아 가접 비교를 빼고 센다).
+가접은 두 면 밖으로 솟은 뿌리선 근처 점 중 측정 위치 앞뒤 ±1 mm(`TACK_SLICE`) 안의 높이로 따로 잰다(계산 단면이 측정 위치의
+가접 높이를 쓰는 것과 같은 정의). 비교표의 높이는 양쪽 모두 가접을 뺀 값이다(합성 기록은 가접을 그리지 않아 가접 비교를 빼고 센다).
+numpy 광선 추적에 가접(receiver와 같은 모양)을 더하려면 `tack_triangles` (`shape='capsule'` 기본 | `'ellipsoid'` = receiver `--tack-shape ellipsoid`, 계산 모델 `tack_height`와 같은 모양).
+필릿에서 가접이 측정 위치의 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이라 틈새가 부풀어 보이므로, `measure`가 `gap_hidden`을 알려 `WristSensor`가 직전 틈새를 이어 씁니다.
+
+### 렌더 단면을 정책 관측으로 (최종 검증)
+
+최종 검증은 Isaac에서 하므로 정책 관측도 렌더 영상에서 나와야 한다 ([docs/final-validation.md](../docs/final-validation.md)).
+receiver를 `--exp <ID> --wrist-live --depth-period 0.1 --tack-shape ellipsoid`로 띄우면 손목 장마다 `depth/wrist_live/<seq % 8>.npz`를 바로 쓰고 답장에
+알린다. 정책 실행기(`policy_to_sim.py`, `shared_to_sim.py`)에 `--sensor render`를 주면 그 장을 찍은 순간 관절각의 FK × 장착 자세로
+점군을 만들어 위와 같은 단면 측정을 하고, 그 값(측정 위치 = 찍은 순간 실측 토치 기준)을 단면 버퍼에 넣는다. Isaac 없이 같은
+경로를 보려면 운동학 실행기 `python -m learning.shared_kinematic --sensor raycast --raycast-tack-shape ellipsoid` (numpy 광선 추적, 가접 포함, 토치 가림 없음).
+depth 노이즈는 `--render-noise-mm`, `--render-stereo`, `--render-dropout`. 시작 구간 스캔은 계산 단면 그대로다.
 
 손목 기록 `wrist/<시나리오>_r<reset_id>.npz`: `depth_u16`(n,h,w, 0.01 mm 단위), `K`, `T_base_cam`(n,4,4, OpenCV 광학 좌표를
 link0 기준, Replicator camera_params에서), `T_tcp_cam`, `azimuth`, `q`, `t`, `seq`, `s_arc`, `scenario`. 고정 기록
@@ -282,7 +294,7 @@ link0 기준, Replicator camera_params에서), `T_tcp_cam`, `azimuth`, `q`, `t`,
 - 규칙 상태기계 검사용 전체 주기(대기~후퇴) 에피소드를 묶음에 섞기: `--batch`는 용접 구간만 만든다. 전체 주기는 `episode` 없는 시나리오(`--n`)로 만든다.
 - 시편군 확장: T 필릿, ㄱ자 코너 필릿, 맞대기 V홈, 파이프 원주(둘 다 루트 패스)가 있다. 코너·V홈·파이프 Isaac 실행의 화면 확인, 파이프의 다른 자세(관 아래쪽 5G 전체, 세운 관 2G), 시편군 안에서 치수를 범위로 뽑는 것(사양 "치수 범위"), 코너의 선택 V홈, 맞대기 다층 패스, 실제 depth 카메라로 판 윗면 단차를 재는 정확도 확인은 아직.
 - 단독 묶음의 오차 서명 자동 비교 (지금은 `--single` 검증에서 눈으로 본다)
-- 렌더링한 depth 점군으로 실제 ICP 돌리기 (지금은 ICP 잔차를 분포에서 뽑음). 고정 카메라 점군 기록은 생겼다 (`--depth-out`)
+- 렌더 센서로 학습 데이터 만들기: 렌더 단면은 최종 검증 관측으로만 쓰고(`--sensor render`), 학습은 계산 단면이다
 - 다층 용접의 비드 형상
 - 카메라 RGB 이미지 기록 (기록 전용, 정책 입력 아님). depth는 `receiver --depth-out`으로 기록한다
 - 시뮬 전문가 DAgger: 보류 (learning/README.md "다음 단계"). 정책을 Isaac에서 모는 실행기는 생겼다 (`sim_bridge/policy_to_sim.py`)

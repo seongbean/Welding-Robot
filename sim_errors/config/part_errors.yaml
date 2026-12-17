@@ -1,4 +1,5 @@
-# 모재 오차 분포 (Isaac Sim 시뮬용). 범위는 모두 가정치이며, 실측하면 이 파일만 고친다.
+# 모재 오차 분포 (Isaac Sim 시뮬용). 범위는 이 로봇이 감당한다고 약속하는 공차 사양이다 (docs/tolerance-spec.md).
+# 근거는 아직 모두 가정. 범위를 바꾸면 사양 표도 같이 고친다.
 # 표기: [lo, hi] = 균등분포 구간, 숫자 하나 = ±그 값 대칭 균등분포. 길이 mm, 각도 deg.
 # 계획 문서: "모재 오차 모델링 계획" (Claude Doc), sim_errors/README.md
 
@@ -42,9 +43,9 @@ in_weld:                   # 용접 중. 모두 아크 진행도 s_arc(0~1)의 �
   bow_mm: 1.5                  # 세로 휨 최종 처짐 (진행도에 비례해 자람, 아크 앞쪽도 움직임), ±
   gap_close_mm: [0.0, 1.0]     # 아크 앞쪽 틈새 닫힘 최대량
 
-sensors:                   # laser_* = 토치 앞 이음매 단면 센서 모델. 실기(아크 없는 시연)에서는 손목 depth 카메라 단면에 해당
+sensors:                   # laser_* = 토치 앞 이음매 단면 센서 모델 (손목 depth 카메라 단면에 해당)
   laser_lookahead_mm: 30   # 단면 측정점: 토치 앞 거리
-  laser_noise_mm: 0.1      # 틈새 폭 측정 표준편차. 실제 depth 카메라로 시연 시편을 재서 맞출 것
+  laser_noise_mm: 0.1      # 틈새 폭 측정 표준편차 (근거: docs/tolerance-spec.md "센서")
   laser_dropout: 0.05      # 단면 전체 측정 실패 확률 (반사·가림)
   laser_point_noise_mm: 0.2   # 단면 패치 점마다 깊이 노이즈 표준편차 (좌우·높이·각도 노이즈는 평면 맞춤에서 나옴)
   laser_point_dropout: 0.1    # 점마다 측정 구멍 확률 (금속 반사)

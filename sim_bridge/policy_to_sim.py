@@ -24,6 +24,9 @@ expert_to_sim.run_episode를 그대로 쓰고 토치 목표를 내는 부분만 
   --kin-eval(운동학 evaluate의 eval.json)을 주면 같은 에피소드의 운동학 오차를 옆에 놓는다.
 - --report-only: Isaac 없이 저장된 에피소드로 요약만 다시 낸다.
 - 화면 확인: receiver를 --headless 없이 띄우고 --only pipe_clean --limit 1처럼 하나씩 돌린다.
+- --sensor render: 정책 단면 관측을 계산 단면 대신 Isaac 렌더 손목 depth로 만든다 (최종 검증, docs/final-validation.md).
+  receiver를 --exp <같은 실험> --wrist-live --depth-period 0.1로 띄운다. --render-noise-mm·--render-stereo·
+  --render-dropout으로 depth 노이즈. 요약에 단면 측정 성공률이 더해진다. 기본 computed는 예전과 같다.
 """
 from __future__ import annotations
 
@@ -141,6 +144,8 @@ def build_report(out: str, policy: str, kin_eval: str | None = None) -> dict:
         epi = scn.get('episode', {})
         r.update(file=os.path.basename(p), family=family(scn), kind=epi.get('kind', ''), mode=epi.get('mode', ''),
                  ik_not_ok=float(np.mean(rec['status'].astype(str) != 'ok')))
+        if isinstance(meta.get('sensor'), dict):
+            r['sensor_ok_rate'] = meta['sensor'].get('ok_rate')
         rows.append(r)
     res = {'policy': policy, 'kin_eval': kin_eval, 'n': len(rows), 'failed_runs': failed, 'skipped': load_skipped(out),
            'groups': {}, 'episodes': rows}
@@ -155,6 +160,9 @@ def build_report(out: str, policy: str, kin_eval: str | None = None) -> dict:
              'lateral_center': (float(np.sqrt(np.mean([r['lateral_center'] ** 2 for r in sel])))
                                 if all('lateral_center' in r for r in sel) else float('nan')),
              'ik_not_ok': float(np.mean([r['ik_not_ok'] for r in sel]))}
+        ok = [r['sensor_ok_rate'] for r in sel if r.get('sensor_ok_rate') is not None]
+        if ok:
+            g['sensor_ok_rate'] = float(np.nanmean(ok))
         same = [kin[os.path.splitext(r['file'])[0]] for r in sel if os.path.splitext(r['file'])[0] in kin]
         if same:
             g['kinematic'] = summarize(same)
@@ -226,9 +234,12 @@ def main(argv=None):
     ap.add_argument('--report-only', action='store_true', help='실행 없이 저장된 에피소드로 요약만')
     from seam_path import runtime as seam_runtime
     seam_runtime.add_args(ap, isaac=True)
+    from sim_errors import wrist_sensing
+    wrist_sensing.add_args(ap, kinds=('computed', 'render'))
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
     seam = seam_runtime.from_args(args)
+    wrist = wrist_sensing.from_args(args, log=lambda m: print(m, flush=True))
 
     run = args.run or (args.policy if args.policy in RULES else
                        os.path.basename(os.path.dirname(os.path.abspath(args.policy))) or 'policy')
@@ -251,7 +262,8 @@ def main(argv=None):
                            scenarios=args.scenarios, split=args.split, only=args.only, per_family=args.per_family,
                            limit=args.limit, out=out, follower_urdf=args.follower_urdf,
                            follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
-                           seam_path=seam.config() if seam else 'scenario', policy_device=args.policy_device)
+                           seam_path=seam.config() if seam else 'scenario', policy_device=args.policy_device,
+                           sensor=wrist.config() if wrist else 'computed')
         if todo:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from expert_to_sim import SimLink, build_stepper, run_episode
@@ -272,8 +284,8 @@ def main(argv=None):
                     t1 = time.time()
                     rec, scn_out, result = run_episode(
                         link, stepper, scn, scn_path, home_q=home, sensor_seed=seed, reset_id=base_id + k,
-                        max_time=args.max_time, seam_path=seam,
-                        make_driver=lambda m, e, seed=seed: PolicyDriver(policy, m, e, sensor_seed=seed))
+                        max_time=args.max_time, seam_path=seam, wrist=wrist,
+                        make_driver=lambda m, e, seed=seed: PolicyDriver(policy, m, e, sensor_seed=seed, sensor=wrist))
                     print(f'\n  결과 {result}, {len(rec)} 주기, {time.time() - t1:.0f} s')
                     if result == 'reach':          # 배치·캡처 실패(place, scan)는 receiver 문제일 수 있어 다음에 다시 함
                         skipped[name] = result
@@ -281,7 +293,10 @@ def main(argv=None):
                     elif len(rec):
                         path = out_of(name) if result == 'done' else out_of(name).replace('.npz', '.failed.npz')
                         rec.save(path, scn_out, result=result, runner='isaac_policy', policy=args.policy,
-                                 sensor_seed=seed)
+                                 sensor_seed=seed, sensor=wrist.summary() if wrist else 'computed')
+                    if wrist is not None and result == 'done' and not wrist.stats.get('frames'):
+                        print('  경고: 렌더 손목 장을 하나도 받지 못함 (receiver를 --exp/--depth-out과 --wrist-live로 띄웠는지 확인).'
+                              ' 이 에피소드는 시작 구간 스캔만으로 관측했습니다.')
             except KeyboardInterrupt:
                 print('\n중단 (같은 명령으로 이어서 실행)')
             finally:

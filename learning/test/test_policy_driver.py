@@ -81,3 +81,23 @@ def test_driver_rejects_full_episode_scenario():
     model = PartErrorModel(scn)
     with pytest.raises(ValueError):
         PolicyDriver(RulePolicy('rule'), model, ScriptedExpert(model, np.eye(4)))
+
+
+def test_raycast_sensor_closed_loop_close_to_computed():
+    """운동학 실행기 --sensor raycast: 광선 추적 손목 depth 단면으로 몰아도 (가접 없으면) 계산 단면과 오차가 거의 같다."""
+    from learning.shared_control import HumanCorrection
+    from learning.shared_kinematic import episode_row, run_episode
+    from sim_errors.wrist_sensing import RaycastWristFeed
+    scn = scenarios(('fillet_t',), length=0.05)[0]
+    scn['shape']['tacks'] = []
+    out = {}
+    for name, sensor in (('computed', None), ('raycast', RaycastWristFeed(period=0.25))):
+        rec, result, _ = run_episode(RulePolicy(), copy.deepcopy(scn), HumanCorrection().config(), 'none',
+                                     sensor_seed=1, sensor=sensor)
+        assert result == 'done'
+        out[name] = episode_row({k: np.array(v) for k, v in rec.rows.items()}, scn, name)
+        if sensor is not None:
+            assert sensor.summary()['ok_rate'] == 1.0 and sensor.stats['frames'] >= 10
+    for n in ('lateral', 'height'):
+        assert out['raycast'][n] < out['raycast'][n + '_base']
+        assert abs(out['raycast'][n] - out['computed'][n]) < 0.1, (n, out)

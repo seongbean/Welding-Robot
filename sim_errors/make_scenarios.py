@@ -13,6 +13,12 @@
   python -m sim_errors.make_scenarios --batch --family pipe_girth --out batches/pipe/       # 파이프 원주
   python -m sim_errors.make_scenarios --batch --scale 0.2 --exp 20261201-weave             # → outputs/experiments/<ID>/batch
   python -m sim_errors.make_scenarios --batch --cam-bias 0,0.5,1,0 --out ...   # 손목 카메라 보정 오차를 모든 시나리오에
+  python -m sim_errors.make_scenarios --batch --holdout --counts 0,0,15,0 --family butt_v --exp 20261218-final   # 최종 검증
+  python -m sim_errors.make_scenarios --batch --holdout --range-scale 2 --suite x2 --counts 0,0,8,0 --exp ...      # 범위 2배
+
+최종 검증 묶음(--holdout, docs/final-validation.md): 난수 열쇠에 따로 뗀 값(HOLDOUT_KEY)을 더해 어떤 --seed로도 학습 묶음과
+같은 시나리오가 나오지 않게 하고, 나눔을 모두 final로, 이름 앞에 final_<묶음>_을 붙인다. --range-scale은 혼합·가혹 오차
+범위를 그 배율로 넓힌다 (학습 범위 밖 시험). 실행기는 --split final로 고른다.
 
 --family는 config families 섹션의 시편군을 고른다 (기본 = geometry.joint, 지금은 fillet_t).
 T 필릿이 아닌 시편군의 묶음 파일 이름에는 군 머리말(corner_, butt_, pipe_)이 붙어, 여러 군 에피소드를 한 폴더에 섞어도
@@ -43,6 +49,7 @@ from .part_errors import (JOINTS, KINDS, SINGLE_ERRORS, episode_meta, family_cfg
 # 시편군 → 묶음 파일 머리말, 난수 열쇠 (T 필릿은 예전과 같은 이름·난수를 유지)
 FAMILY_PREFIX = {'fillet_t': '', 'fillet_corner': 'corner_', 'butt_v': 'butt_', 'pipe_girth': 'pipe_'}
 FAMILY_KEY = {'fillet_t': (), 'fillet_corner': (1,), 'butt_v': (2,), 'pipe_girth': (3,)}
+HOLDOUT_KEY = 7310      # 최종 검증 묶음 난수 열쇠 (학습 묶음 열쇠 [seed, 강도, i, 시편군]에 없는 자리)
 
 DEFAULT_CFG = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config', 'part_errors.yaml')
 
@@ -65,6 +72,11 @@ def main(argv=None):
     ap.add_argument('--batch', action='store_true', help='학습용 묶음 (config episode 섹션)')
     ap.add_argument('--scale', type=float, default=1.0, help='--batch 개수 배율 (예: 0.2 = 1/5)')
     ap.add_argument('--counts', help='--batch 개수 직접 지정 clean,single,mixed,hard (예: 4,13,20,4)')
+    ap.add_argument('--holdout', action='store_true',
+                    help='최종 검증 묶음: 학습과 겹치지 않는 난수, 나눔 final, 이름 앞 final_<--suite>_ (--batch와 같이)')
+    ap.add_argument('--suite', default='in', help='--holdout 묶음 이름 (기본 in = 학습 분포 안)')
+    ap.add_argument('--range-scale', type=float, default=1.0,
+                    help='--batch 혼합·가혹 오차 범위 배율 (기본 1, 예: 2 = 학습 범위의 2배, 분포 밖 시험)')
     ap.add_argument('--cam-bias', type=lambda v: [float(x) for x in v.split(',')], metavar='좌우,높이,작업각,진행각',
                     help='손목 카메라 외부 보정 오차 [mm, mm, deg, deg]를 모든 시나리오에 같게 넣는다 '
                          '(기본 정책이 틀리는 오차, 예: 0,0.5,1,0). 난수 순서는 그대로')
@@ -72,13 +84,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cam_bias is not None and len(args.cam_bias) != 4:
         ap.error('--cam-bias는 좌우,높이,작업각,진행각 4개')
+    if (args.holdout or args.range_scale != 1.0) and not args.batch:
+        ap.error('--holdout·--range-scale은 --batch와 같이 씁니다')
     if not args.out:
         args.out = str(paths.exp_dir(args.exp, 'batch') if args.exp else paths.scratch_dir('scenarios'))
     if not args.summary_only:
         paths.record_stage(args.exp, 'make_scenarios', out=args.out, config=args.config,
                            config_sha256=paths.file_sha256(args.config), family=args.family, seed=args.seed,
                            batch=args.batch, scale=args.scale, counts=args.counts, single=args.single, n=args.n,
-                           passes=args.passes, cam_bias=args.cam_bias)
+                           passes=args.passes, cam_bias=args.cam_bias, holdout=args.holdout,
+                           suite=args.suite if args.holdout else None, range_scale=args.range_scale)
 
     with open(args.config, encoding='utf-8') as f:
         cfg = family_cfg(yaml.safe_load(f), args.family)
@@ -133,17 +148,24 @@ def _splits(n: int, ratio, rng: np.random.Generator) -> list[str]:
     return [lab[k] for k in rng.permutation(n)]
 
 
-def make_batch(cfg: dict, counts: dict, seed: int = 0) -> list[tuple[str, dict]]:
-    """학습용 묶음 [(파일 이름, 시나리오)]."""
+def make_batch(cfg: dict, counts: dict, seed: int = 0, holdout: bool = False, suite: str = 'in',
+               range_scale: float = 1.0) -> list[tuple[str, dict]]:
+    """학습용 묶음 [(파일 이름, 시나리오)].
+    holdout: 최종 검증 묶음 (난수 열쇠에 HOLDOUT_KEY를 더해 학습 묶음과 겹치지 않음, 나눔 final, 이름 final_<suite>_...).
+    range_scale: 혼합·가혹 오차 범위 배율 (가혹은 hard_scale × range_scale)."""
     ep = cfg['episode']
-    hard_cfg = scale_cfg(cfg, ep['hard_scale'])
+    mixed_cfg = scale_cfg(cfg, range_scale) if range_scale != 1.0 else cfg
+    hard_cfg = scale_cfg(cfg, ep['hard_scale'] * range_scale)
     names = single_names(cfg)
     joint = cfg['geometry'].get('joint', 'fillet_t')
     fk, prefix = FAMILY_KEY[joint], FAMILY_PREFIX[joint]
+    if holdout:
+        fk = (*fk, HOLDOUT_KEY)
+        prefix = f'final_{suite}_{prefix}'
     out = []
     for k, kind in enumerate(KINDS):
         n = int(counts.get(kind, 0))
-        splits = (['test'] * n if kind == 'hard'
+        splits = (['final'] * n if holdout else ['test'] * n if kind == 'hard'
                   else _splits(n, ep['split'], np.random.default_rng([seed, k, 99, *fk])))
         for i in range(n):
             rng = np.random.default_rng([seed, k, i, *fk])
@@ -155,12 +177,14 @@ def make_batch(cfg: dict, counts: dict, seed: int = 0) -> list[tuple[str, dict]]
             elif kind == 'single':
                 scn = single_in_range(cfg, names[i % len(names)], rng, seed=sid)
             elif kind == 'mixed':
-                scn = sample_scenario(cfg, rng, seed=sid)
+                scn = sample_scenario(mixed_cfg, rng, seed=sid)
             else:
                 scn = sample_scenario(hard_cfg, rng, seed=sid)
             mode = 'weave' if _pick(i, ep['weave_ratio']) else 'straight'
             perturb = kind == 'mixed' and _pick(i // 2, ep['perturb_ratio'])
             scn['episode'] = episode_meta(kind, mode, rng, ep, perturb, splits[i])
+            if holdout or range_scale != 1.0:
+                scn['episode'].update(suite=suite if holdout else None, holdout=bool(holdout), range_scale=float(range_scale))
             out.append((f'{prefix}{kind}_{i:04d}.json', scn))
     return out
 
@@ -170,12 +194,15 @@ def write_batch(cfg: dict, args) -> None:
         counts = dict(zip(KINDS, (int(x) for x in args.counts.split(','))))
     else:
         counts = {k: max(1, int(round(v * args.scale))) for k, v in cfg['episode']['counts'].items()}
-    batch = make_batch(cfg, counts, args.seed)
+    batch = make_batch(cfg, counts, args.seed, holdout=args.holdout, suite=args.suite, range_scale=args.range_scale)
     os.makedirs(args.out, exist_ok=True)
     for name, scn in batch:
         save_scenario(_bias(scn, args), os.path.join(args.out, name))
-    print(f'학습용 묶음 {len(batch)}개 ({cfg["geometry"]["joint"]}) → {os.path.abspath(args.out)}')
-    print(f'{"강도":<8}{"개수":>6}{"위빙":>6}{"직선":>6}{"섭동":>6}{"학습":>6}{"검증":>6}{"시험":>6}')
+    print(f'{"최종 검증" if args.holdout else "학습용"} 묶음 {len(batch)}개 ({cfg["geometry"]["joint"]}) → {os.path.abspath(args.out)}')
+    if args.holdout or args.range_scale != 1.0:
+        print(f'최종 검증 묶음 {args.suite if args.holdout else "-"}: 나눔 {"final" if args.holdout else "보통"}, '
+              f'오차 범위 ×{args.range_scale:g}')
+    print(f'{"강도":<8}{"개수":>6}{"위빙":>6}{"직선":>6}{"섭동":>6}{"학습":>6}{"검증":>6}{"시험":>6}{"최종":>6}')
     for kind in KINDS:
         ep = [s['episode'] for _, s in batch if s['episode']['kind'] == kind]
         if not ep:
@@ -183,8 +210,9 @@ def write_batch(cfg: dict, args) -> None:
         c = {key: sum(1 for e in ep if pred(e)) for key, pred in (
             ('weave', lambda e: e['mode'] == 'weave'), ('straight', lambda e: e['mode'] == 'straight'),
             ('perturb', lambda e: e['perturb']), ('train', lambda e: e['split'] == 'train'),
-            ('val', lambda e: e['split'] == 'val'), ('test', lambda e: e['split'] == 'test'))}
-        print(f'{kind:<8}{len(ep):>6}' + ''.join(f'{c[k]:>6}' for k in ('weave', 'straight', 'perturb', 'train', 'val', 'test')))
+            ('val', lambda e: e['split'] == 'val'), ('test', lambda e: e['split'] == 'test'),
+            ('final', lambda e: e['split'] == 'final'))}
+        print(f'{kind:<8}{len(ep):>6}' + ''.join(f'{c[k]:>6}' for k in ('weave', 'straight', 'perturb', 'train', 'val', 'test', 'final')))
 
 
 def write_single(cfg: dict, args) -> None:

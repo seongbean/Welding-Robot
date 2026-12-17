@@ -33,6 +33,7 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   점화 → 용접 → 크레이터 → 후퇴 → 홈), q = 작업 중지(아크 끄고 일시정지, 일시정지에서 s = 재개, q = 후퇴),
   x = 비상정지(하드 인터록, 에피소드 끝). 클러치·r은 용접 단계에서 그대로. 기본 출력은 <실험>/runs/<--run>/shared_cycle
   (사이클 기록은 시연·상태기계 확인용, 요약은 용접 단계 행만 본다). --inject로 고장을 넣는다 (weld_cycle/faults.py).
+- --sensor render: 단면 관측을 Isaac 렌더 손목 depth로 만든다 (policy_to_sim.py와 같음, receiver --wrist-live 필요).
 """
 from __future__ import annotations
 
@@ -261,9 +262,12 @@ def main(argv=None):
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     from seam_path import runtime as seam_runtime
     seam_runtime.add_args(ap, isaac=True)
+    from sim_errors import wrist_sensing
+    wrist_sensing.add_args(ap, kinds=('computed', 'render'))
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
     seam = seam_runtime.from_args(args)
+    wrist = wrist_sensing.from_args(args, log=lambda m: print(m, flush=True))
     if not args.mock and not args.port:
         ap.error('--port 또는 --mock 중 하나가 필요합니다')
     if not args.scenarios:
@@ -290,6 +294,7 @@ def main(argv=None):
                        human=human_cfg, follower_urdf=args.follower_urdf,
                        follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
                        full_cycle=args.full_cycle, inject=args.inject, residual=args.residual,
+                       sensor=wrist.config() if wrist else 'computed',
                        residual_sha256=paths.file_sha256(args.residual) if args.residual else None,
                        seam_path=seam.config() if seam else 'scenario', policy_device=args.policy_device,
                        residual_device=args.residual_device if args.residual else None)
@@ -367,7 +372,7 @@ def main(argv=None):
                     cyc['drv'] = make_cycle(
                         m, e, weld_factory=lambda m2, e2: SharedDriver(
                             policy, m2, e2, human, human_input, residual=residual, sensor_seed=seed,
-                            residual_off_s=args.residual_off,
+                            residual_off_s=args.residual_off, sensor=wrist,
                             residual_enabled=residual_enabled if residual is not None else None),
                         inputs=KeyInputs(keys), faults=FaultPlan.from_specs(args.inject))
                     return cyc['drv']
@@ -376,12 +381,13 @@ def main(argv=None):
                 def make_driver(m, e, seed=seed, human=human):
                     return SharedDriver(policy, m, e, human, human_input, residual=residual, sensor_seed=seed,
                                         stop_requested=lambda: keys.take('q'), residual_off_s=args.residual_off,
+                                        sensor=wrist,
                                         residual_enabled=residual_enabled if residual is not None else None)
                 start = wait_start
             rec, scn_out, result = run_episode(
                 link, stepper, scn, scn_path, home_q=home, sensor_seed=seed, reset_id=base_id + k,
                 max_time=args.max_time, log=log, wait_start=start, make_driver=make_driver,
-                full_cycle=args.full_cycle, seam_path=seam)
+                full_cycle=args.full_cycle, seam_path=seam, wrist=wrist)
             if state.get('quit'):
                 quit_all = True
             print(f'\n  결과 {result}, {len(rec)} 주기, {time.time() - t1:.0f} s')
@@ -396,7 +402,7 @@ def main(argv=None):
                          residual_sha256=paths.file_sha256(args.residual) if args.residual else None,
                          residual_timing=timing_summary(residual.timings) if residual is not None else None,
                          residual_off_s=args.residual_off,
-                         sensor_seed=seed,
+                         sensor_seed=seed, sensor=wrist.summary() if wrist else 'computed',
                          leader='mock' if args.mock else args.port, clutch_source=args.clutch, human=human_cfg,
                          **extra)
                 st = intervention_stats(rec.arrays())

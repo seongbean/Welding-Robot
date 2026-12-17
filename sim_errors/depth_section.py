@@ -11,11 +11,13 @@
    반복하며 허용 거리를 3 → 1.5 → 0.8 mm → max(0.3 mm, 3·MAD)로 줄임. 바닥/왼쪽 면은 뿌리선 왼쪽 점만, 웹/오른쪽은 오른쪽만
 4. 뿌리선에서 면을 따라 계산 단면과 같은 폭(across)까지만 남겨 마지막으로 맞춤
 5. 틈새: 필릿 = 웹 면 점의 바닥 평면 위 높이 하위 1%, 맞대기 = 두 개선 면 맨 아래 점(루트 끝) 사이 좌우 거리
-   단차(맞대기): 홈 양옆 판 윗면 점 평균. 가접: 어느 면에도 안 붙고 뿌리선 ±3 mm 안에서 0.3 mm 넘게 솟은 점 높이 95%
+   단차(맞대기): 홈 양옆 판 윗면 점 평균. 가접: 어느 면에도 안 붙고 뿌리선 좌우 ±3 mm, 측정 위치 앞뒤 ±TACK_SLICE 안에서
+   0.3 mm 넘게 솟은 점 높이 95%
 6. section_from_planes로 [좌우, 높이, 틈새, 작업각, 진행각] (+ 가접 높이를 높이에 더함, 계산 단면과 같게)
 
 raycast_depth: 모재 메시(Isaac에 그리는 것과 같은 nominal_meshes + deform_points)를 numpy로 광선 추적한 이상적 depth.
-가접(캡슐)과 토치·로봇은 그리지 않는다. Isaac 없이 위 계산을 시험하고, Isaac 렌더와 같은 장면의 기준으로도 쓴다.
+가접(캡슐)과 토치·로봇은 그리지 않는다(가접은 tack_triangles로 따로 더할 수 있음). Isaac 없이 위 계산을 시험하고,
+Isaac 렌더와 같은 장면의 기준으로도 쓴다.
 """
 from __future__ import annotations
 
@@ -33,6 +35,9 @@ MAX_TILT_DEG = 20.0     # 맞춘 면이 명목 면에서 이보다 더 돌아가
 MIN_FACE_POINTS = 20    # 두 주 면(모재·웹 또는 두 개선 면)에 이보다 적은 점이 붙으면 실패 (몇 점으로 맞춘 면은 크게 기울 수 있음)
 MAX_SECTION = 15e-3     # 좌우·높이·틈새가 이보다 크면 실패 [m] (토치·모재 오차 범위는 몇 mm)
 MAX_ROOT_OFF = 15e-3    # 두 면이 만나는 뿌리선이 추정 이음매에서 이보다 멀면 실패 [m] (거의 나란한 두 면의 교선)
+TACK_SLICE = 1e-3       # 가접 높이는 측정 위치(s_look)에서 이음매 방향 ±이만큼 안의 점만 본다 [m]. 계산 단면(tack_height(s_look))과
+                        # 같은 정의. 패치 전체(±along/2)로 재면 가접 앞뒤 5 mm부터 가접 높이가 잡혀, 계산 단면으로 학습한
+                        # 정책이 렌더 센서에서 높이를 일찍 올렸다 (docs/final-validation.md)
 
 
 def _plane_dist(P, plane) -> np.ndarray:
@@ -178,6 +183,7 @@ class CloudSection:
         rms = {n: float(np.sqrt(np.mean(_plane_dist(P[label == i], planes[i]) ** 2))) if counts[n] else float('nan')
                for i, n in enumerate(names)}
         # 틈새
+        gap_hidden = False
         web_pts, base_pts = P[label == 1], P[label == 0]
         pw = None if pix is None else pix[label == 1]
         if m.butt:
@@ -199,6 +205,11 @@ class CloudSection:
         else:
             nb = planes[0][1] if planes[0][1] @ z > 0 else -planes[0][1]
             hgt = (web_pts - planes[0][0]) @ nb
+            # 가접이 측정 위치(뿌리 기준 이음매 방향 0)의 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이까지 올라가 틈새가 가접
+            # 높이만큼 부풀어 보인다. 계산 단면은 가접 아래 실제 틈새를 내므로 gap_hidden으로 알린다 (WristSensor가 직전 틈새를
+            # 이어 씀). 점을 빼고 다시 재면 남은 점이 적을 때 틈새가 크게 튀어(8 mm) 쓰지 않는다.
+            foot = self._tack_footprint(P[label < 0], planes, root, d, z, y_ax)
+            gap_hidden = foot is not None and foot[0] <= 0.0 <= foot[1]
             gap_meas = max(0.0, self._edge(hgt, hgt, pw))
         tops = None
         if m.butt:
@@ -219,7 +230,7 @@ class CloudSection:
                 level = root + z * gap_meas / 2 / max(1e-3, math.tan(half))
             rr = rest - level
             air = (_plane_dist(rest, (planes[0][0], nb_o)) > 0.3 * MM) & (_plane_dist(rest, (planes[1][0], nw_o)) > 0.3 * MM)
-            near = air & (np.abs(rr @ y_ax) <= 3 * MM)
+            near = air & (np.abs(rr @ y_ax) <= 3 * MM) & (np.abs(rr @ d) <= TACK_SLICE)
             hh = rr[near] @ z
             if len(hh) >= 5:
                 tack = max(0.0, float(np.percentile(hh, 95)))
@@ -229,6 +240,7 @@ class CloudSection:
             return {**fail, 'reason': 'bad_fit', 'counts': counts, 'section_mm': (np.asarray(sec) / MM).tolist(),
                     'n_patch': int(len(P))}
         return {'section': sec, 'ok': True, 's_look': s_look, 'counts': counts, 'rms': rms, 'gap': gap_meas,
+                'gap_hidden': gap_hidden,
                 'tack': tack, 'thr': thr_final, 'n_patch': int(len(P)), 'planes': planes,
                 'root': root, 'labels': label, 'points': P}
 
@@ -294,6 +306,22 @@ class CloudSection:
         return np.linalg.solve(np.stack([na, nb, d]), np.array([na @ ca, nb @ cb, d @ near]))
 
     @staticmethod
+    def _tack_footprint(rest, planes, root, d, z, y_ax, margin: float = 0.5 * MM):
+        """필릿에서 가접이 덮은 이음매 방향 구간 (u_min, u_max) [m, 뿌리 기준 d 방향]. 두 면 밖으로 0.3 mm 넘게 솟은
+        뿌리선 좌우 ±3 mm 점이 5개 미만이면 None."""
+        if not len(rest):
+            return None
+        nb_o = planes[0][1] if planes[0][1] @ z > 0 else -planes[0][1]
+        nw_o = planes[1][1] if planes[1][1] @ z > 0 else -planes[1][1]
+        rr = rest - root
+        air = (_plane_dist(rest, (planes[0][0], nb_o)) > 0.3 * MM) & (_plane_dist(rest, (planes[1][0], nw_o)) > 0.3 * MM)
+        near = air & (np.abs(rr @ y_ax) <= 3 * MM)
+        if near.sum() < 5:
+            return None
+        u = rr[near] @ d
+        return float(u.min()) - margin, float(u.max()) + margin
+
+    @staticmethod
     def _edge(c, q, pix=None, band: float = 0.3 * MM) -> float:
         """면 가장자리(c가 가장 작은 쪽)에서의 q 값. c = 가장자리 쪽으로 줄어드는 좌표(높이), q = 원하는 값.
 
@@ -348,6 +376,45 @@ def workpiece_triangles(model: PartErrorModel, s_arc: float) -> np.ndarray:
         for j in range(1, c - 1):
             tris.append((f[0], f[j], f[j + 1]))
     return V[np.array(tris)]
+
+
+TACK_SHAPES = ('capsule', 'ellipsoid')
+
+
+def tack_triangles(model: PartErrorModel, s_arc: float, n_ang: int = 16, n_cap: int = 5,
+                   shape: str = 'capsule') -> np.ndarray:
+    """가접의 삼각형 (n,3,3), 로봇 베이스 기준. Isaac receiver(Workpiece, --tack-shape)와 같게 그린다. 축 = 이음매 방향(x),
+    중심 = 그 진행도의 실제 이음매 뿌리 (s_arc 변형 반영).
+    capsule: 반지름 = 가접 높이, 원통 길이 = max(0, 길이 − 2·높이) (receiver 기본).
+    ellipsoid: 반축 (길이/2, 높이, 높이) → 이음매 방향 높이 = 높이·√(1 − (2u/길이)²), 계산 단면(tack_height)과 같은 모양.
+    가접이 없으면 (0,3,3)."""
+    out = []
+    psi = np.linspace(0.0, 2 * math.pi, n_ang, endpoint=False)
+    for t in model.scn['shape'].get('tacks', []):
+        r = float(t['height'])
+        if r <= 0:
+            continue
+        if shape == 'ellipsoid':
+            a = np.linspace(math.pi, 0.0, 4 * n_cap + 1)
+            prof = np.c_[float(t['length']) / 2 * np.cos(a), r * np.sin(a)]
+        else:
+            hl = max(0.0, float(t['length']) - 2 * r) / 2
+            a1 = np.linspace(math.pi, math.pi / 2, n_cap)
+            a2 = np.linspace(math.pi / 2, 0.0, n_cap)
+            prof = np.r_[np.c_[-hl + r * np.cos(a1), r * np.sin(a1)], np.c_[hl + r * np.cos(a2), r * np.sin(a2)]]
+        ring = np.stack([np.repeat(prof[:, 0], n_ang),
+                         np.repeat(prof[:, 1], n_ang) * np.tile(np.cos(psi), len(prof)),
+                         np.repeat(prof[:, 1], n_ang) * np.tile(np.sin(psi), len(prof))], axis=-1)
+        p, R = model.seam_true(t['s'], s_arc)
+        V = ring @ R[0].T + p[0]
+        tri = []
+        for i in range(len(prof) - 1):
+            for j in range(n_ang):
+                a, b = i * n_ang + j, i * n_ang + (j + 1) % n_ang
+                c, d = a + n_ang, b + n_ang
+                tri += [(a, b, d), (a, d, c)]
+        out.append(V[np.array(tri)])
+    return np.concatenate(out) if out else np.zeros((0, 3, 3))
 
 
 def raycast_depth(tris: np.ndarray, K: np.ndarray, T_base_cam: np.ndarray, width: int, height: int,

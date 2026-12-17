@@ -237,7 +237,7 @@ def scan_fixed(link: SimLink, q_hold: np.ndarray, scene: dict, reset_id: int, fo
 def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_path: str, *, home_q: np.ndarray,
                 use_scenario_pose: bool = False, sensor_seed: int = 0, reset_id: int = 1, max_time: float = 400.0,
                 log=print, make_driver=None, wait_start=None, full_cycle: bool = False,
-                seam_path=None) -> tuple[Recorder, dict, str]:
+                seam_path=None, wrist=None) -> tuple[Recorder, dict, str]:
     """에피소드 하나. 반환 (기록, 모재 배치가 반영된 시나리오, 결과: done | reach | place | scan | ik_failed | timeout | stopped).
 
     make_driver(model, expert): 규칙 전문가 대신 토치 목표를 낼 구동기를 만든다 (policy_to_sim.py의 학습 정책).
@@ -249,7 +249,9 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
     구동기의 상태기계가 맡는다. 구동기에 on_status가 있으면 매 주기 IK 결과를 넘기고, IK 실패로 바로 끝내지 않는다
     (상태기계가 아크를 끄고 일시정지). 구동기에 result가 있으면 그것이 결과다.
     seam_path: seam_path.runtime.SeamPathSource면 구동기를 만들기 전에 추정 경로를 이음매 경로 모듈로 계산한다
-    (capture 모드는 receiver 고정 카메라 캡처를 scan_fixed로 받음, 못 받으면 결과 scan). 없으면 시나리오 icp 그대로."""
+    (capture 모드는 receiver 고정 카메라 캡처를 scan_fixed로 받음, 못 받으면 결과 scan). 없으면 시나리오 icp 그대로.
+    wrist: sim_errors.wrist_sensing.IsaacWristFeed면 구동기를 만들기 전에 이 에피소드 모재(배치·경로 반영)로 시작하고,
+    receiver 답장의 손목 depth 알림(receiver --wrist-live)을 매 주기 넘긴다. 구동기(sensor=같은 객체)가 그 단면을 관측으로 쓴다."""
     kin = stepper.kin
     model = PartErrorModel(scn)
     T_home = kin.fk(home_q).homogeneous
@@ -268,6 +270,8 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
                 return Recorder(), model.scn, 'scan'
         from seam_path.runtime import describe
         log(describe(seam_path.apply(model, name, cap)))
+    if wrist is not None:
+        wrist.start(model.scn, fk=lambda q: kin.fk(q).homogeneous, seed=sensor_seed)
     driver = make_driver(model, expert) if make_driver is not None else None
     rec = Recorder()
     bad, q_seam0 = check_reach(kin, expert, home_q, stepper.accept)
@@ -313,6 +317,8 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
             continue
         t = float(msg['t'])
         stepper.on_measured(msg['q'], t)
+        if wrist is not None:
+            wrist.on_reply(msg)
         if t_prev is None:
             t_prev = t
             if not (expert.weld_only or full_cycle) and stepper.q_cmd is None:
