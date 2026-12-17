@@ -79,6 +79,8 @@ python sim_bridge\policy_to_sim.py --policy %K%\runs\mlp_all\policy.pt --scenari
     --kin-eval %K%\runs\mlp_all\eval.json --exp 20261125-isaac-policy --follower-urdf C:\...\opti3.urdf
 ```
 
+- 정책은 CUDA가 보이면 GPU에서 돈다(`--policy-device`, 기본 auto, 시작할 때 `정책 장치:` 줄로 알림). `shared_to_sim.py`도 같고,
+  잔차는 `--residual-device`(기본 auto).
 - 시나리오는 `*.json` 또는 에피소드 `*.npz` 폴더에서 `--split`(기본 test)만 쓴다. 운동학 실험의 에피소드 폴더를 주면 운동학 평가와 같은 시험 시나리오다.
   `--only`, `--per-family N`, `--limit N`으로 줄인다. 화면 확인은 receiver를 `--headless` 없이 띄우고 `--only pipe_clean --limit 1`처럼.
 - 출력은 `<실험>/runs/<정책 이름>/isaac/`: 에피소드 `.npz`(정책 보정 `policy_c`, 행동 `policy_action`, 관절 실측 포함), receiver가 읽는 시나리오 사본
@@ -118,7 +120,8 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
 ```
 
 - 조작 (터미널 2에 포커스): 로봇이 시작 자세에 놓이면 **s = 시작 트리거**, n = 건너뜀. 용접 중 **리더 그리퍼를 쥐고 있는 동안 클러치 ON**
-  (`--clutch key`면 c로 켜고 끔, `--mock`은 항상 key), **r = 오프셋 초기화**(1초 램프), q = 멈춤(대기 중이면 종료).
+  (`--clutch key`면 c로 켜고 끔, `--mock`은 항상 key), **r = 오프셋 초기화**(사람 오프셋만 1초 램프, 잔차는 그대로), **o = 잔차 끄기/켜기**(`--residual`일 때, 다시 누를 때까지),
+  q = 멈춤(대기 중이면 종료). 예전처럼 초기화 뒤 잔차도 끄려면 `--residual-off 3`.
 - 매핑: 클러치를 잡은 순간 대비 리더 끝 변화를 리더 베이스 축 그대로 이음매 좌표로 읽는다 (x 진행 = 버림, y 좌우, z 높이,
   x·y축 회전 = 작업각·진행각). 위치 0.1배, 회전 0.25배, 한도 ±5 mm, ±10°. 리더를 놓는 방향이 다르면 `--leader-to-seam-rpy`.
   `--gain 1,1,0,0`처럼 축별 권한을 끌 수 있다.

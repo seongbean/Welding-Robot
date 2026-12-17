@@ -89,11 +89,12 @@ def load_frames(path: str) -> dict:
     return {k: d[k] for k in d.files}
 
 
-def load_policy(path: str):
+def load_policy(path: str, device: str = 'cpu'):
+    """규칙 이름이면 규칙 기준선, 아니면 학습 정책 (device: cpu | cuda | auto, 규칙은 무시)."""
     if path in RULES:
         return RulePolicy(path)
     from .train_bc import Policy
-    return Policy(path)
+    return Policy(path, device=device)
 
 
 def open_loop(policy, fr: dict, eps: list[int], scenarios: dict | None = None) -> dict:

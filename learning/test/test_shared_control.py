@@ -208,7 +208,46 @@ def drive_shared(human_input, residual, n=700, **kw):
     return drv, {k: np.array([o[k] for o in out]) for k in out[0]}
 
 
-def test_reset_button_turns_residual_off_for_3s_and_resets_model():
+def test_reset_button_clears_human_only_by_default():
+    clock = {'k': 0}
+
+    def human_input():
+        clock['k'] += 1
+        return pose(dy=8 * min(clock['k'], 50) / 50), clock['k'] < 60, clock['k'] == 101, None   # 쥐었다 놓고 1 s에 초기화
+
+    res = StubResidual([1.0, 0.0, 2.0, 0.0], gate=0.9)
+    drv, R = drive_shared(human_input, res, n=400)
+    t = R['t']
+    assert list(R['residual_event'][R['residual_event'] > 0]) == [1, 2] and res.resets == 2
+    assert R['residual_scale'].min() == 1.0 and R['residual_enabled'].all()     # 잔차는 그대로
+    assert R['human_held'][t < 0.99, 0].max() > 1.5                               # 사람 오프셋이 있었고
+    assert np.abs(R['human_c'][t > 2.05]).max() < 1e-9                           # 초기화로 사람 몫만 0
+    assert np.allclose(R['shared_c'][t > 2.5], [1.0, 0.0, 2.0, 0.0])
+
+
+def test_residual_switch_turns_residual_off_until_turned_on():
+    clock = {'k': 0}
+
+    def enabled():
+        return not (101 <= clock['k'] < 401)                             # 1 s에 끄고 4 s에 켬
+
+    def human_input():
+        clock['k'] += 1
+        return None, False, False, None
+
+    res = StubResidual([1.0, 0.0, 2.0, 0.0], gate=0.9)
+    drv, R = drive_shared(human_input, res, residual_enabled=enabled)
+    t = R['t']
+    assert list(R['residual_event'][R['residual_event'] > 0]) == [1, 4, 5] and res.resets == 3
+    assert not R['residual_enabled'][(t > 1.05) & (t < 3.95)].any() and R['residual_enabled'][t > 4.05].all()
+    assert R['residual_scale'][(t > 2.05) & (t < 3.99)].max() == 0.0     # 1초 램프로 꺼져 다시 켤 때까지
+    assert R['residual_scale'][t > 5.05].min() == 1.0
+    assert np.all(np.diff(R['shared_c'][(t > 1.3) & (t < 1.7), 0]) < 0)  # 튀지 않고 줄어듦
+    fr = residual_frames({**R, 'clutch': np.zeros(len(t), bool)})
+    assert fr['residual_off'][(fr['t'] > 1.5) & (fr['t'] < 4.0)].all()
+
+
+def test_old_rule_reset_turns_residual_off_for_3s_and_resets_model():
     clock = {'k': 0}
 
     def human_input():
@@ -216,7 +255,7 @@ def test_reset_button_turns_residual_off_for_3s_and_resets_model():
         return None, False, clock['k'] == 101, None                     # t = 1.0 s에 초기화 버튼
 
     res = StubResidual([1.0, 0.0, 2.0, 0.0], gate=0.9)
-    drv, R = drive_shared(human_input, res)
+    drv, R = drive_shared(human_input, res, residual_off_s=3.0)
     t = R['t']
     assert res.resets == 2                                               # 에피소드 시작 + 초기화
     assert list(R['residual_event'][R['residual_event'] > 0]) == [1, 2]

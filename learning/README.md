@@ -13,6 +13,10 @@
 | `shared_control.py` | 공유 제어 규칙(클러치, 유지 오프셋, 초기화, 축별 권한·한도), 구동기 `SharedDriver`(잔차 + 사람 합계 한도·변화율, 잔차 사건, 기록 필드), 잔차 학습 프레임 `residual_frames`, 묶음 정답 `chunk_labels` (공유 제어 실행기 `sim_bridge/shared_to_sim.py`가 씀) |
 | `virtual_operator.py` | 가상 작업자: 실제 이음매 대비 토치 어긋남(특권 정보)을 지연·문턱을 두고 보고 리더를 움직여 보정. 성격 묶음 `standard`, `eager`, `lazy`, `random` |
 | `shared_kinematic.py` | 운동학 공유 제어 실행기: Isaac 없이 고정 기본 정책 + 가상 작업자로 합성 개입 에피소드를 만들고 오차·개입을 요약 |
+| `residual_nets.py` | 잔차 모델 신경망 넷: MLP(R1), 묶음 MLP(R2), ACT(R3), Diffusion(R4). 입력 = 관측 57 + base_c, 출력 = 앞으로 H 주기 잔차 4축 + 게이트 |
+| `train_residual.py` | 공유 제어 기록 → 잔차 모델 학습 (`residual.pt`), 검증 기록으로 오프라인 지표·CPU 추론 시간 |
+| `residual_policy.py` | 잔차 실행기: 묶음 이어 붙이기(temporal ensembling, Diffusion 샘플 고르기), 게이트 히스테리시스·램프, 퍼짐 축소. `SharedDriver(residual=...)`와 `--residual`에 들어감. 작업자 없는 기록 다시 계산(`replay`), 헛보정 요약(`residual_stats`) |
+| `residual_experiment.py` | 잔차 비교 R0~R4 한 명령: 데이터 → 학습(모델 × 학습 수 × 시드) → 시험 A(작업자 없음·있음)·시험 B(음성) → `report.md` |
 | `base_policy.py`, `base_policies.json` | 고정한 기본 정책(base-v1) 이름과 sha256 확인 ([docs/policies.md](../docs/policies.md)) |
 
 ## 관측과 행동
@@ -46,6 +50,10 @@ python -m learning.train_bc --exp %E% --run mlp_noprofile --model mlp --obs sect
 python -m learning.train_bc --exp %E% --run gru --model gru
 python -m learning.evaluate mlp mlp_noprofile gru rule --exp %E% --jobs 4
 ```
+
+`train_bc`(와 `run_experiment`)는 CUDA가 보이면 GPU로 학습한다(`--device`, 기본 auto). 저장하는 `policy.pt`는 CPU 텐서라
+GPU 없는 곳에서도 읽힌다. GPU와 CPU는 계산 순서가 달라 같은 시드라도 가중치가 조금 다르므로, 예전 결과를 그대로 다시 만들려면 `--device cpu`.
+평가(`evaluate`, `shared_kinematic`)는 여러 프로세스로 돌기 때문에 CPU 그대로다.
 
 두 번째 줄의 `--kinematic`은 Isaac 없이 완벽 추종을 가정한다. Isaac 기록은 `--kinematic` 대신 `--follower-urdf C:\...\opti3.urdf`를 주고
 (`--group <군>`이면 `episodes_isaac/<군>/`에 씀, [sim_errors/README.md](../sim_errors/README.md) "Isaac 물리 검증"), 변환에 그 폴더를 준다
@@ -112,12 +120,42 @@ python -m learning.shared_kinematic --policy %K%\runs\mlp_all\policy.pt --base-t
 - `--operator none`은 개입 없이 기본 정책만 돈다 (잔차 비교의 R0). `--operator mix:eager,lazy`는 에피소드마다 두 성격 중 하나 (두 번째 실험).
 - 작업자 난수와 단면 센서 노이즈는 시나리오 이름(+ `--seed`)으로 정해져, 다시 돌려도 같은 개입이 나온다.
 - 잔차 학습 프레임은 `learning.shared_control.residual_frames(기록)`(정답 = 기본 정책 위에 실제로 더한 `shared_c`), 묶음 정답은
-  `chunk_labels`. 잔차 학습 코드(`train_residual.py`)는 다음 단계.
+  `chunk_labels`. 학습은 아래 "잔차 모델 비교".
+- `--residual <residual.pt>`: 학습한 잔차를 켜고 돈다 (`--no-gate`, `--no-spread`). `--cam-bias-random 0.5,0.5,1,1`: 에피소드마다
+  ± 안에서 뽑은 치우침을 더함 (음성 시험 B). `--pick N`: 시편군마다 N개를 강도 비율대로 (`--per-family`는 이름순 앞 N개).
 - 시간: 에피소드 하나에 CPU 한 코어로 20~40초 (클라우드 4코어에서 12개 1분 50초).
 
 가상 작업자(`standard`)는 어긋남을 0.5초 늦게 0.5초 평균으로 보고, 좌우·높이 0.3 mm 또는 작업각·진행각 0.7°를 넘으면 클러치를 쥐고
 넘은 축만 0.9배 되돌린 뒤(시간 상수 0.6초) 결과를 보고 다시 고치거나 놓는다. 유지 오프셋이 오히려 어긋남을 만들면(원인이 지남)
 초기화 버튼을 누른다. 리더 손떨림(위치 1 mm, 회전 0.5°)은 축척을 거쳐 토치 보정 잡음이 된다. 다른 성격과 범위는 `virtual_operator.py`.
+
+### 잔차 모델 비교 (R0~R4)
+
+[docs/residual-imitation.md](../docs/residual-imitation.md) "평가 계획"을 운동학으로 돌린다. 기본 정책 base-v1 위에서 같은 합성 개입
+데이터로 MLP(R1), 묶음 MLP(R2), ACT(R3), Diffusion(R4) 잔차를 학습해 잔차 없음(R0)과 비교한다. 시나리오와 base-v1을 놓은 뒤 한 명령이다.
+
+```bat
+set E=20261217-residual-cam
+for %f in (fillet_t fillet_corner butt_v pipe_girth) do python -m sim_errors.make_scenarios --batch --family %f --exp %E%
+mkdir outputs\experiments\%E%\runs\base-v1
+copy outputs\experiments\20261123-kin-4fam\runs\mlp_all\policy.pt outputs\experiments\%E%\runs\base-v1\
+python -m learning.residual_experiment --exp %E% --jobs 8
+```
+
+- 단계(`--stage data,train,eval,latency,report`, 기본 전부): 학습 기록(작업자 `standard`, 시편군마다 `--train-pick` 100), 검증(10), 시험
+  시편군마다 `--test-pick` 12개를 작업자 없음(`R0/test_A`)·있음(`R0/test_A_op`)·에피소드별 치우침 더함(`R0/test_B`)으로 만들고,
+  `--models` × `--sizes 25,50,100,200,400` × `--seeds 0,1,2`를 학습한다(`runs/<모델>_n<N>_s<시드>/residual.pt`).
+- 작업자 없는 시험(A, B)은 R0 기록을 잔차를 켠 것처럼 다시 계산한다(`residual_policy.replay`). 잔차는 자기 관측을 바꾸지 않아
+  닫힌 루프와 같고(테스트가 확인), 모델마다 수십 초면 된다. 작업자가 잔차 위에서 다시 개입하는 닫힌 루프는 `--op-sizes`·`--op-seeds`만.
+- latency 단계: `--judge-sizes` × 첫 시드 모델을 제어 장치(`--latency-device`, 기본 auto = CUDA 있으면 GPU)에 올려 10 Hz로 600번
+  부르고 p99를 잰다(입력 복사·동기화 포함, 모델당 약 1분). 채택 판단은 이 p99로, eval의 CPU 1스레드 p99는 참고로 적는다.
+  Isaac 실행기(`shared_to_sim.py`)는 잔차와 기본 정책을 CUDA가 보이면 GPU에서 돌린다(`--residual-device`, `--policy-device`, 기본 auto).
+- 보고서 `<실험>/report.md`(+ `residual_summary.json`): 시험 A 남은 오차·헛보정·해로운 보정·추론 p99, 작업자 개입(클러치 횟수·쥔 시간),
+  시험 B(배울 수 없는 몫을 건드리지 않나), 오프라인 지표, 채택 판단(R1 대비 높이·작업각 오차 10% 또는 쥔 시간 20% 감소, 헛보정 그대로,
+  제어 장치 p99 20 ms 이하).
+- 멈추면 같은 명령으로 이어진다(끝난 기록·모델·평가는 건너뜀). `--stage report`로 보고서만.
+- 학습 하나: `python -m learning.train_residual <기록 폴더> --val <검증 폴더> --model diffusion --max-train 50 --exp %E%`.
+  GPU가 있으면 쓴다(`--device`). CPU에서 ACT는 단계당 약 0.08초, Diffusion 약 0.09초(4코어).
 
 ## 실험 결과
 
@@ -130,5 +168,5 @@ python -m learning.shared_kinematic --policy %K%\runs\mlp_all\policy.pt --base-t
 - 이전 Isaac 기록은 `python -m sim_errors.resense`로 지금 센서 설정(스캔 포함)을 넣은 뒤 다시 변환한다.
 - Isaac 기록(코너·V홈·파이프 1/5 묶음, [20261124-isaac-4fam](../docs/experiments/20261124-isaac-4fam.md))으로 학습·평가해 운동학 결과와 비교.
 - 공용 MLP의 Isaac 닫힌 루프는 끝났다(시험 240개 모두 완료, 명령 오차 = 운동학, 뚫음 없음, [20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)). 남은 것: 같은 실행기로 규칙 기준선.
-- 공유 제어 실행기(`sim_bridge/shared_to_sim.py`, 규칙은 `learning/shared_control.py`)와 운동학 공유 제어 실행기(`shared_kinematic.py`, 가상 작업자)로 base-v1 위 개입 에피소드를 모은 뒤, `residual_frames`로 뽑은 프레임(정답 = 기본 정책 위에 실제로 더한 보정)으로 잔차 모델을 학습한다 (학습 코드는 다음 단계). MLP 잔차를 기준선으로 Diffusion·ACT 묶음 잔차와 비교하는 설계는 [docs/residual-imitation.md](../docs/residual-imitation.md).
+- 공유 제어 실행기(`sim_bridge/shared_to_sim.py`, 규칙은 `learning/shared_control.py`)와 운동학 공유 제어 실행기(`shared_kinematic.py`, 가상 작업자)로 base-v1 위 개입 에피소드를 모은 뒤, `residual_frames`로 뽑은 프레임(정답 = 기본 정책 위에 실제로 더한 보정)으로 잔차 모델을 학습한다. 첫 비교(손목 카메라 고정 치우침, `residual_experiment.py`)는 [20261217-residual-cam](../docs/experiments/20261217-residual-cam.md), 설계는 [docs/residual-imitation.md](../docs/residual-imitation.md).
 - 파이프의 다른 자세(관 아래쪽까지 5G 전체, 세운 관 2G).

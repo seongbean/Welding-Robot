@@ -5,6 +5,7 @@
 
 | 실험 ID | 내용 | 로컬 산출물 | GitHub 실행 |
 | --- | --- | --- | --- |
+| [20261217-residual-cam](20261217-residual-cam.md) | 잔차 비교 R0~R4, 손목 카메라 고정 치우침 (클라우드 작은 규모: 네 모델 모두 치우침을 배움, 높이 0.54 → 0.16~0.21 mm; ACT가 기준 통과, Diffusion은 추론 57 ms; 초기화 뒤 잔차 3초 끄기가 작업자 개입을 늘려 초기화는 사람 몫만 지우도록 바꿈) | `outputs/experiments/20261217-residual-cam/` | |
 | [20261217-seam-runtime](20261217-seam-runtime.md) | 정책 실행기에 이음매 경로 모듈 연결 (`--seam-path synth·synth-clean·capture`, 기본은 예전 그대로; 실행 때 계산한 잔차 = fill_icp 채움과 같음, PC 시험 240개 고정 base-v1: synth = 채움, synth-clean도 0.01 안; Isaac 렌더 캡처 → ICP 240개: 239 완료, 명령 오차 = 운동학, 예전 Isaac 대비 파이프 진행각 +0.04°만) | `outputs/experiments/20261217-seam-runtime/` | |
 | [20261217-render-icp](20261217-render-icp.md) | Isaac 렌더 고정 카메라 40개로 이음매 경로 ICP 확인 (같은 시나리오 합성과 경로 차이 0.03 mm·0.01° 안, 잔차 분포는 20261204-seam-icp와 같음; 파이프 틈새 0 mm일 때 관 축 방향 두 해 ±0.45 mm) | `outputs/experiments/20261217-render-icp/` | |
 | [20261216-cycle](20261216-cycle.md) | 규칙 단계 상태기계 전체 사이클 (운동학 20개씩 규칙 전문가·규칙 기준선 모두 완료, 고장 8종 모두 설계대로 일시정지·후퇴·fault, 아크는 아크 단계에서만, 용접 오차는 용접만 실행과 같음) | `outputs/experiments/20261216-cycle/` | |

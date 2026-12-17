@@ -15,6 +15,9 @@
 - 검증 손실이 가장 낮은 가중치를 <out>/policy.pt로 저장 (정규화 값, 입력 묶음, 모델 설정 포함).
 - 수량·섭동 비교: --max-train N (학습 에피소드 N개만, 강도별 비율 유지, 같은 시드면 작은 N이 큰 N의 부분집합),
   --no-perturb (섭동 에피소드를 학습에서 뺌). 고른 에피소드는 train_log.json의 train_files에 남는다.
+- 장치(--device): 기본 auto = CUDA가 보이면 GPU로 학습. 저장하는 policy.pt는 장치와 상관없이 CPU 텐서라 어디서나 읽힌다.
+  GPU와 CPU는 부동소수 계산 순서가 달라 같은 시드라도 가중치가 조금 다르다 (예전 결과를 그대로 다시 만들려면 --device cpu).
+- 실행: Policy(path, device='cpu'|'cuda'|'auto'). Isaac 실행기는 --policy-device (기본 auto).
 """
 from __future__ import annotations
 
@@ -74,6 +77,13 @@ class GRUPolicy(nn.Module):
         return self.head(y), h
 
 
+def resolve_device(device: str | None) -> str:
+    """'auto' 또는 빈 값 → CUDA가 있으면 'cuda', 없으면 'cpu'. 그 밖의 값은 그대로."""
+    if not device or device == 'auto':
+        return 'cuda' if torch.cuda.is_available() else 'cpu'
+    return device
+
+
 def build(cfg: dict) -> nn.Module:
     cls = MLPPolicy if cfg['model'] == 'mlp' else GRUPolicy
     return cls(cfg['n_in'], cfg['n_out'], cfg['hidden'], cfg['layers'])
@@ -82,12 +92,13 @@ def build(cfg: dict) -> nn.Module:
 class Policy:
     """저장한 정책을 불러와 한 프레임씩 실행 (평가 롤아웃, 나중에 Isaac 실행에서 사용)."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, device: str = 'cpu'):
         ck = torch.load(path, map_location='cpu', weights_only=False)
         self.cfg = ck['cfg']
+        self.device = resolve_device(device)
         self.net = build(self.cfg)
         self.net.load_state_dict(ck['state'])
-        self.net.eval()
+        self.net.to(self.device).eval()
         if 'obs_names' not in self.cfg:
             raise SystemExit(f'{path}: 관측 이름이 없는 이전 형식 정책입니다. 다시 학습하세요.')
         from .features import OBS_NAMES
@@ -102,15 +113,15 @@ class Policy:
     @torch.no_grad()
     def __call__(self, obs_full: np.ndarray) -> np.ndarray:
         x = (np.asarray(obs_full)[self.idx] - self.mu_o) / self.sd_o
-        y, self.h = self.net(torch.as_tensor(x, dtype=torch.float32)[None, None], self.h)
-        return y[0, -1].numpy() * self.sd_a + self.mu_a
+        y, self.h = self.net(torch.as_tensor(x, dtype=torch.float32, device=self.device)[None, None], self.h)
+        return y[0, -1].cpu().numpy() * self.sd_a + self.mu_a
 
     @torch.no_grad()
     def predict_episode(self, obs: np.ndarray) -> np.ndarray:
         """한 에피소드 관측 (T, 61, OBS_NAMES 순서) → 행동 (T, 7). 열린 루프 평가용."""
         x = (obs[:, self.idx] - self.mu_o) / self.sd_o
-        y, _ = self.net(torch.as_tensor(x, dtype=torch.float32)[None])
-        return y[0].numpy() * self.sd_a + self.mu_a
+        y, _ = self.net(torch.as_tensor(x, dtype=torch.float32, device=self.device)[None])
+        return y[0].cpu().numpy() * self.sd_a + self.mu_a
 
 
 def load_frames(path: str) -> dict:
@@ -168,8 +179,9 @@ def windows(fr: dict, eps: list[int], seq: int) -> tuple[np.ndarray, np.ndarray]
 def train(data: str, out: str, model: str = 'mlp', groups=DEFAULT_GROUPS,
           epochs: int = 40, seq: int = 20, hidden: int | None = None, layers: int | None = None, lr: float = 1e-3,
           batch: int = 256, seed: int = 0, max_train: int | None = None, no_perturb: bool = False,
-          verbose: bool = True, families=None) -> dict:
-    """families: 학습·검증에 쓸 시편군 이름 목록 (None = 데이터에 있는 전부)."""
+          verbose: bool = True, families=None, device: str = 'auto') -> dict:
+    """families: 학습·검증에 쓸 시편군 이름 목록 (None = 데이터에 있는 전부). device: auto | cpu | cuda."""
+    dev = resolve_device(device)
     torch.manual_seed(seed)
     np.random.seed(seed)
     fr = load_frames(data)
@@ -187,7 +199,7 @@ def train(data: str, out: str, model: str = 'mlp', groups=DEFAULT_GROUPS,
     flat_o, flat_a = Xtr.reshape(-1, Xtr.shape[-1]), Ytr.reshape(-1, Ytr.shape[-1])
     mu_o, sd_o = flat_o.mean(0), flat_o.std(0) + 1e-3
     mu_a, sd_a = flat_a.mean(0), flat_a.std(0) + 1e-3
-    norm = lambda X, mu, sd: torch.as_tensor((X - mu) / sd, dtype=torch.float32)  # noqa: E731
+    norm = lambda X, mu, sd: torch.as_tensor((X - mu) / sd, dtype=torch.float32, device=dev)  # noqa: E731
     xt, yt = norm(Xtr, mu_o, sd_o), norm(Ytr, mu_a, sd_a)
     xv, yv = norm(Xva, mu_o, sd_o), norm(Yva, mu_a, sd_a)
     cfg = {'model': model, 'groups': list(groups), 'obs_names': names, 'n_in': len(idx),
@@ -195,7 +207,7 @@ def train(data: str, out: str, model: str = 'mlp', groups=DEFAULT_GROUPS,
            'layers': layers or (2 if model == 'mlp' else 1), 'seq': seq_len, 'fps': int(fr['fps']),
            'prescan': bool(fr['prescan']) if 'prescan' in fr else False,
            'families': sorted({episode_family(fr, e) for e in tr})}
-    net = build(cfg)
+    net = build(cfg).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, epochs)
     best, hist = float('inf'), []
@@ -203,7 +215,7 @@ def train(data: str, out: str, model: str = 'mlp', groups=DEFAULT_GROUPS,
     t0 = time.time()
     for ep in range(epochs):
         net.train()
-        perm = torch.randperm(len(xt))
+        perm = torch.randperm(len(xt), device=dev)
         tl = 0.0
         for k in range(0, len(xt), batch):
             b = perm[k:k + batch]
@@ -218,19 +230,21 @@ def train(data: str, out: str, model: str = 'mlp', groups=DEFAULT_GROUPS,
         net.eval()
         with torch.no_grad():
             y, _ = net(xv)
-            per = ((y - yv) ** 2).mean(dim=(0, 1)).numpy()
+            per = ((y - yv) ** 2).mean(dim=(0, 1)).cpu().numpy()
         vl = float(per.mean())
         hist.append({'epoch': ep + 1, 'train': tl / len(xt), 'val': vl, 'val_per_action': per.tolist()})
         if vl < best:
             best = vl
-            torch.save({'cfg': cfg, 'state': net.state_dict(), 'mu_o': mu_o, 'sd_o': sd_o, 'mu_a': mu_a, 'sd_a': sd_a,
+            torch.save({'cfg': cfg, 'state': {k: v.detach().cpu() for k, v in net.state_dict().items()}, 'mu_o': mu_o, 'sd_o': sd_o, 'mu_a': mu_a, 'sd_a': sd_a,
                         'epoch': ep + 1, 'val': vl}, os.path.join(out, 'policy.pt'))
         if verbose and (ep % 5 == 0 or ep == epochs - 1):
             print(f'epoch {ep + 1:3d}  학습 {tl / len(xt):.4f}  검증 {vl:.4f}  '
                   + ' '.join(f'{n} {v:.3f}' for n, v in zip(ACTION_NAMES, per)))
     res = {'cfg': cfg, 'best_val': best, 'history': hist, 'train_episodes': len(tr), 'val_episodes': len(va),
            'train_samples': int(len(xt)), 'seconds': round(time.time() - t0, 1),
-           'train_files': [str(fr['ep_file'][e]) for e in tr], 'max_train': max_train, 'no_perturb': no_perturb}
+           'train_files': [str(fr['ep_file'][e]) for e in tr], 'max_train': max_train, 'no_perturb': no_perturb,
+           'device': dev, 'device_name': torch.cuda.get_device_name(dev) if dev.startswith('cuda') else 'cpu',
+           'torch': torch.__version__}
     with open(os.path.join(out, 'train_log.json'), 'w', encoding='utf-8') as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
     return res
@@ -257,6 +271,7 @@ def main(argv=None):
     ap.add_argument('--max-train', type=int, help='학습 에피소드 N개만 (강도별 비율 유지)')
     ap.add_argument('--no-perturb', action='store_true', help='섭동 에피소드를 학습에서 뺌')
     ap.add_argument('--family', help='이 시편군만 학습 (쉼표로 여러 개, 예: fillet_t). 기본 = 데이터 전부')
+    ap.add_argument('--device', default='auto', help='auto (CUDA 있으면 GPU) | cpu | cuda')
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
     if args.exp:
@@ -267,10 +282,11 @@ def main(argv=None):
         ap.error('데이터 폴더와 --out이 필요합니다 (또는 --exp와 --run)')
     paths.record_stage(args.exp, 'train_bc', data=args.data, out=args.out, model=args.model, obs=args.obs,
                        epochs=args.epochs, seed=args.seed, max_train=args.max_train, no_perturb=args.no_perturb,
-                       family=args.family)
+                       family=args.family, device=args.device)
     r = train(args.data, args.out, args.model, args.obs.split(','), args.epochs, args.seq, args.hidden, args.layers,
               args.lr, seed=args.seed, max_train=args.max_train, no_perturb=args.no_perturb,
-              families=args.family.split(',') if args.family else None)
+              families=args.family.split(',') if args.family else None, device=args.device)
+    print(f'장치 {r["device_name"]}')
     print(f'최저 검증 손실 {r["best_val"]:.4f} (정규화 MSE), 학습 에피소드 {r["train_episodes"]}개, '
           f'{r["seconds"]} s → {os.path.join(args.out, "policy.pt")}')
 
