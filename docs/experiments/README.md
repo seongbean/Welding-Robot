@@ -5,7 +5,7 @@
 
 | 실험 ID | 내용 | 로컬 산출물 | GitHub 실행 |
 | --- | --- | --- | --- |
-| [20261217-seam-runtime](20261217-seam-runtime.md) | 정책 실행기에 이음매 경로 모듈 연결 (`--seam-path synth·synth-clean·capture`, 기본은 예전 그대로; 실행 때 계산한 잔차 = fill_icp 채움과 같음, 규칙 기준선 오차는 경로 출처와 무관; base-v1·Isaac은 PC) | `outputs/experiments/20261217-seam-runtime/` | |
+| [20261217-seam-runtime](20261217-seam-runtime.md) | 정책 실행기에 이음매 경로 모듈 연결 (`--seam-path synth·synth-clean·capture`, 기본은 예전 그대로; 실행 때 계산한 잔차 = fill_icp 채움과 같음, PC 시험 240개 고정 base-v1: synth = 채움, synth-clean도 0.01 안; Isaac 렌더 캡처 → ICP 240개: 239 완료, 명령 오차 = 운동학, 예전 Isaac 대비 파이프 진행각 +0.04°만) | `outputs/experiments/20261217-seam-runtime/` | |
 | [20261217-render-icp](20261217-render-icp.md) | Isaac 렌더 고정 카메라 40개로 이음매 경로 ICP 확인 (같은 시나리오 합성과 경로 차이 0.03 mm·0.01° 안, 잔차 분포는 20261204-seam-icp와 같음; 파이프 틈새 0 mm일 때 관 축 방향 두 해 ±0.45 mm) | `outputs/experiments/20261217-render-icp/` | |
 | [20261216-cycle](20261216-cycle.md) | 규칙 단계 상태기계 전체 사이클 (운동학 20개씩 규칙 전문가·규칙 기준선 모두 완료, 고장 8종 모두 설계대로 일시정지·후퇴·fault, 아크는 아크 단계에서만, 용접 오차는 용접만 실행과 같음) | `outputs/experiments/20261216-cycle/` | |
 | [20261216-icp-fill](20261216-icp-fill.md) | 학습 데이터 ICP 잔차를 경로 모듈로 채우기 (코너·파이프 상관 들어감, 에피소드 모두 통과; 고정 base-v1 PC 시험 240개: 코너 좌우 +0.02 mm·파이프 진행각 +0.04°, T·V홈 그대로) | `outputs/experiments/20261216-icp-fill/` | |
