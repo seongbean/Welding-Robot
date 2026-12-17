@@ -127,4 +127,4 @@
 ## 관련 문서
 
 [설계 결정](design-decisions.md) · [아키텍처](architecture.md) · [잔차 모방학습 정책 설계](residual-imitation.md) ·
-[렌더 depth 단면 비교](experiments/20261204-depth-section.md) · [sim_errors/wrist_sensing.py](../sim_errors/wrist_sensing.py)
+[렌더 depth 단면 비교](experiments/20261204-depth-section.md) · [최종 묶음 운동학 점검](experiments/20261217-final-sensing.md) · [sim_errors/wrist_sensing.py](../sim_errors/wrist_sensing.py)
