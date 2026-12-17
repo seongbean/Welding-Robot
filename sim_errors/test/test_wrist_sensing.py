@@ -90,7 +90,7 @@ def test_ellipsoid_tack_matches_computed_profile():
 
 
 def test_gap_held_when_tack_covers_patch():
-    """필릿 가접이 패치를 다 덮으면 가장 낮은 웹 점이 가접 높이라 틈새가 부풀어 보인다 → 직전 틈새를 이어 쓴다."""
+    """필릿 가접이 측정 위치의 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이라 틈새가 부풀어 보인다 → 직전 틈새를 이어 쓴다."""
     scn = _scn('fillet_t', tacks=True)
     scn['shape']['tacks'] = [{'s': 0.5, 'length': 0.020, 'height': 0.002}]
     m = PartErrorModel(scn)

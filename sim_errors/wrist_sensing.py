@@ -115,7 +115,7 @@ class WristSensor:
         self.stats['frames'] += 1
         if res['ok']:
             self.stats['ok'] += 1
-            # 가접이 패치를 다 덮어 틈새가 안 보이면(가장 낮은 웹 점 = 가접 높이) 직전에 본 틈새를 이어 쓴다.
+            # 가접이 측정 위치의 뿌리를 덮어 틈새가 안 보이면(가장 낮은 웹 점 = 가접 높이) 직전에 본 틈새를 이어 쓴다.
             # 계산 단면은 가접 아래 실제 틈새를 내고, 정책은 그것으로 학습했다.
             if res.get('gap_hidden') and self.last_gap is not None:
                 sec[2] = self.last_gap

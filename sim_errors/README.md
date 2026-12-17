@@ -207,7 +207,7 @@ Isaac 없이 흐름만: `python -m sim_errors.compare_depth outputs/scratch/dept
 가접은 두 면 밖으로 솟은 뿌리선 근처 점 중 측정 위치 앞뒤 ±1 mm(`TACK_SLICE`) 안의 높이로 따로 잰다(계산 단면이 측정 위치의
 가접 높이를 쓰는 것과 같은 정의). 비교표의 높이는 양쪽 모두 가접을 뺀 값이다(합성 기록은 가접을 그리지 않아 가접 비교를 빼고 센다).
 numpy 광선 추적에 가접(receiver와 같은 모양)을 더하려면 `tack_triangles` (`shape='capsule'` 기본 | `'ellipsoid'` = receiver `--tack-shape ellipsoid`, 계산 모델 `tack_height`와 같은 모양).
-필릿에서 가접이 뿌리를 덮은 구간의 웹 점은 틈새 계산에서 빼고, 가접이 패치를 다 덮으면 `measure`가 `gap_hidden`을 알려 `WristSensor`가 직전 틈새를 이어 씁니다.
+필릿에서 가접이 측정 위치의 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이라 틈새가 부풀어 보이므로, `measure`가 `gap_hidden`을 알려 `WristSensor`가 직전 틈새를 이어 씁니다.
 
 ### 렌더 단면을 정책 관측으로 (최종 검증)
 

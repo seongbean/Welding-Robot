@@ -205,17 +205,11 @@ class CloudSection:
         else:
             nb = planes[0][1] if planes[0][1] @ z > 0 else -planes[0][1]
             hgt = (web_pts - planes[0][0]) @ nb
-            # 가접이 뿌리를 덮은 구간에서는 가장 낮은 웹 점이 가접 높이까지 올라가 틈새가 가접 높이만큼 부풀어 보인다.
-            # 계산 단면은 가접 아래 실제 틈새를 내므로, 가접이 덮은 이음매 방향 구간(+0.5 mm)의 웹 점은 빼고 잰다.
-            # 가접이 패치를 다 덮으면 틈새를 볼 수 없으므로 gap_hidden으로 알린다 (WristSensor가 직전 틈새를 이어 씀).
+            # 가접이 측정 위치(뿌리 기준 이음매 방향 0)의 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이까지 올라가 틈새가 가접
+            # 높이만큼 부풀어 보인다. 계산 단면은 가접 아래 실제 틈새를 내므로 gap_hidden으로 알린다 (WristSensor가 직전 틈새를
+            # 이어 씀). 점을 빼고 다시 재면 남은 점이 적을 때 틈새가 크게 튀어(8 mm) 쓰지 않는다.
             foot = self._tack_footprint(P[label < 0], planes, root, d, z, y_ax)
-            if foot is not None:
-                u = (web_pts - root) @ d
-                keep = (u < foot[0]) | (u > foot[1])
-                if keep.sum() >= 6:
-                    hgt, pw = hgt[keep], None if pw is None else pw[keep]
-                else:
-                    gap_hidden = True
+            gap_hidden = foot is not None and foot[0] <= 0.0 <= foot[1]
             gap_meas = max(0.0, self._edge(hgt, hgt, pw))
         tops = None
         if m.butt:
