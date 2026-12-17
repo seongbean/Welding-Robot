@@ -164,8 +164,8 @@ python -m learning.residual_experiment --exp %E% --jobs 8
 - 최종 묶음 (학습과 겹치지 않음, 나눔 `final`): `python -m sim_errors.make_scenarios --batch --holdout --family <군> --counts 0,0,15,5 --exp %E%`,
   범위 2배는 `--suite x2 --range-scale 2`.
 - 운동학 사전 점검: `python -m learning.shared_kinematic --policy <policy.pt> --base-tag base-v1 --scenarios outputs\experiments\%E%\batch
-  --split final --operator none --sensor raycast --run base-v1-raycast --exp %E% --jobs 8` (`--sensor computed`와 나란히).
-- Isaac: receiver `--exp %E% --wrist-live --depth-period 0.1`, 실행기 `sim_bridge\policy_to_sim.py ... --split final --sensor render --seam-path capture`.
+  --split final --operator none --sensor raycast --raycast-tack-shape ellipsoid --run base-v1-raycast --exp %E% --jobs 8` (`--sensor computed`와 나란히).
+- Isaac: receiver `--exp %E% --wrist-live --depth-period 0.1 --tack-shape ellipsoid`, 실행기 `sim_bridge\policy_to_sim.py ... --split final --sensor render --seam-path capture`.
 
 ## 실험 결과
 

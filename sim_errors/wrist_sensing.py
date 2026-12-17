@@ -32,7 +32,7 @@ import time
 import numpy as np
 
 from . import depth_camera as dc
-from .depth_section import CloudSection, raycast_depth, tack_triangles, workpiece_triangles
+from .depth_section import TACK_SHAPES, CloudSection, raycast_depth, tack_triangles, workpiece_triangles
 from .part_errors import MM
 
 RING = 8                   # receiver가 돌려 쓰는 실시간 파일 수 (실행기가 늦게 읽어도 덮어쓰이지 않게)
@@ -100,7 +100,8 @@ class WristSensor:
         self.fk = fk
         self.rng = np.random.default_rng([self.seed if seed is None else int(seed), 23])
         self.pending = []
-        self.stats = {'frames': 0, 'ok': 0, 'reasons': {}, 'missed': 0}
+        self.stats = {'frames': 0, 'ok': 0, 'reasons': {}, 'missed': 0, 'gap_held': 0}
+        self.last_gap = None
 
     def measure(self, depth, K, T_base_cam, T_base_tool, min_z: float, max_z: float) -> tuple[float, np.ndarray, dict]:
         """한 장 → (s_look, 단면, measure 결과). 노이즈는 여기서 넣는다."""
@@ -110,13 +111,21 @@ class WristSensor:
         s_look = self.cs.s_look_from_tool(T_base_tool)
         pts, pix = dc.depth_to_points(depth, K, T_base_cam, min_z, max_z, self.stride)
         res = self.cs.measure(pts, s_look, pix)
+        sec = np.array(res['section'], dtype=float)
         self.stats['frames'] += 1
         if res['ok']:
             self.stats['ok'] += 1
+            # 가접이 패치를 다 덮어 틈새가 안 보이면(가장 낮은 웹 점 = 가접 높이) 직전에 본 틈새를 이어 쓴다.
+            # 계산 단면은 가접 아래 실제 틈새를 내고, 정책은 그것으로 학습했다.
+            if res.get('gap_hidden') and self.last_gap is not None:
+                sec[2] = self.last_gap
+                self.stats['gap_held'] += 1
+            elif not res.get('gap_hidden'):
+                self.last_gap = float(sec[2])
         else:
             r = str(res.get('reason', 'fail'))
             self.stats['reasons'][r] = self.stats['reasons'].get(r, 0) + 1
-        return s_look, np.asarray(res['section'], dtype=float), res
+        return s_look, sec, res
 
     def push(self, s_look: float, section: np.ndarray) -> None:
         self.pending.append((float(s_look), section))
@@ -175,9 +184,11 @@ class RaycastWristFeed(WristSensor):
 
     kind = 'raycast'
 
-    def __init__(self, period: float = 0.25, roi: int = 128, radius: float = 0.03, tacks: bool = True, **kw):
+    def __init__(self, period: float = 0.25, roi: int = 128, radius: float = 0.03, tacks: bool = True,
+                 tack_shape: str = 'capsule', **kw):
         super().__init__(**kw)
         self.tacks = bool(tacks)
+        self.tack_shape = str(tack_shape)   # receiver --tack-shape와 같게
         self.period = float(period)
         self.radius = float(radius)        # 보는 점에서 이 거리 안 삼각형만 광선 추적 (속도)
         self.spec = dc.spec(dc.WRIST, roi=int(roi), period=self.period)
@@ -185,7 +196,7 @@ class RaycastWristFeed(WristSensor):
         self.K = dc.crop_K(dc.intrinsics(self.spec), u0, v0)
 
     def config(self) -> dict:
-        return {**super().config(), 'period': self.period, 'roi': int(self.spec['roi'])}
+        return {**super().config(), 'period': self.period, 'roi': int(self.spec['roi']), 'tack_shape': self.tack_shape}
 
     def start(self, scn: dict, fk=None, seed: int | None = None) -> None:
         super().start(scn, fk, seed)
@@ -198,7 +209,7 @@ class RaycastWristFeed(WristSensor):
         if key not in self._tris:
             tris = workpiece_triangles(self.cs.model, key)
             if self.tacks:
-                tris = np.concatenate([tris, tack_triangles(self.cs.model, key)])
+                tris = np.concatenate([tris, tack_triangles(self.cs.model, key, shape=self.tack_shape)])
             self._tris = {key: tris}
         return self._tris[key]
 
@@ -236,6 +247,8 @@ def add_args(ap, kinds=SENSORS) -> None:
         g.add_argument('--raycast-period', type=float, default=0.25,
                        help='raycast 손목 장 주기 [s] (Isaac은 receiver --depth-period). 한 장 0.2~0.4 s CPU')
         g.add_argument('--raycast-roi', type=int, default=128, help='raycast 손목 영역 한 변 [픽셀] (128 = 약 33 mm)')
+        g.add_argument('--raycast-tack-shape', choices=TACK_SHAPES, default='capsule',
+                       help='raycast 가접 모양 (receiver --tack-shape와 같게). ellipsoid = 계산 단면과 같은 모양')
 
 
 def from_args(args, log=print) -> WristSensor | None:
@@ -246,7 +259,8 @@ def from_args(args, log=print) -> WristSensor | None:
     if kind == 'render':
         return IsaacWristFeed(**kw)
     if kind == 'raycast':
-        return RaycastWristFeed(period=args.raycast_period, roi=args.raycast_roi, **kw)
+        return RaycastWristFeed(period=args.raycast_period, roi=args.raycast_roi,
+                                tack_shape=getattr(args, 'raycast_tack_shape', 'capsule'), **kw)
     return None
 
 
@@ -256,7 +270,8 @@ def spec_dict(args) -> dict | None:
         return None
     return {'sensor': args.sensor, 'noise_mm': args.render_noise_mm, 'stereo': args.render_stereo,
             'dropout': args.render_dropout, 'stride': args.render_stride,
-            'period': getattr(args, 'raycast_period', 0.25), 'roi': getattr(args, 'raycast_roi', 128)}
+            'period': getattr(args, 'raycast_period', 0.25), 'roi': getattr(args, 'raycast_roi', 128),
+            'tack_shape': getattr(args, 'raycast_tack_shape', 'capsule')}
 
 
 def from_dict(d: dict | None, log=print) -> WristSensor | None:
@@ -265,7 +280,8 @@ def from_dict(d: dict | None, log=print) -> WristSensor | None:
     kw = dict(noise_mm=d.get('noise_mm', 0.0), stereo=d.get('stereo', False), dropout=d.get('dropout', 0.0),
               stride=d.get('stride', 1), log=log)
     if d['sensor'] == 'raycast':
-        return RaycastWristFeed(period=d.get('period', 0.25), roi=d.get('roi', 128), **kw)
+        return RaycastWristFeed(period=d.get('period', 0.25), roi=d.get('roi', 128),
+                                tack_shape=d.get('tack_shape', 'capsule'), **kw)
     if d['sensor'] == 'render':
         return IsaacWristFeed(**kw)
     return None

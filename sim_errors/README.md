@@ -206,15 +206,16 @@ Isaac 없이 흐름만: `python -m sim_errors.compare_depth outputs/scratch/dept
 내린 면"이 만나는 루트 끝 사이 거리(루트 쪽이 가려져도 됨, 윗면이 안 보이면 개선 면 맨 아래 점)다.
 가접은 두 면 밖으로 솟은 뿌리선 근처 점 중 측정 위치 앞뒤 ±1 mm(`TACK_SLICE`) 안의 높이로 따로 잰다(계산 단면이 측정 위치의
 가접 높이를 쓰는 것과 같은 정의). 비교표의 높이는 양쪽 모두 가접을 뺀 값이다(합성 기록은 가접을 그리지 않아 가접 비교를 빼고 센다).
-numpy 광선 추적에 가접 캡슐(receiver와 같은 모양)을 더하려면 `tack_triangles`.
+numpy 광선 추적에 가접(receiver와 같은 모양)을 더하려면 `tack_triangles` (`shape='capsule'` 기본 | `'ellipsoid'` = receiver `--tack-shape ellipsoid`, 계산 모델 `tack_height`와 같은 모양).
+필릿에서 가접이 뿌리를 덮은 구간의 웹 점은 틈새 계산에서 빼고, 가접이 패치를 다 덮으면 `measure`가 `gap_hidden`을 알려 `WristSensor`가 직전 틈새를 이어 씁니다.
 
 ### 렌더 단면을 정책 관측으로 (최종 검증)
 
 최종 검증은 Isaac에서 하므로 정책 관측도 렌더 영상에서 나와야 한다 ([docs/final-validation.md](../docs/final-validation.md)).
-receiver를 `--exp <ID> --wrist-live --depth-period 0.1`로 띄우면 손목 장마다 `depth/wrist_live/<seq % 8>.npz`를 바로 쓰고 답장에
+receiver를 `--exp <ID> --wrist-live --depth-period 0.1 --tack-shape ellipsoid`로 띄우면 손목 장마다 `depth/wrist_live/<seq % 8>.npz`를 바로 쓰고 답장에
 알린다. 정책 실행기(`policy_to_sim.py`, `shared_to_sim.py`)에 `--sensor render`를 주면 그 장을 찍은 순간 관절각의 FK × 장착 자세로
 점군을 만들어 위와 같은 단면 측정을 하고, 그 값(측정 위치 = 찍은 순간 실측 토치 기준)을 단면 버퍼에 넣는다. Isaac 없이 같은
-경로를 보려면 운동학 실행기 `python -m learning.shared_kinematic --sensor raycast` (numpy 광선 추적, 가접 포함, 토치 가림 없음).
+경로를 보려면 운동학 실행기 `python -m learning.shared_kinematic --sensor raycast --raycast-tack-shape ellipsoid` (numpy 광선 추적, 가접 포함, 토치 가림 없음).
 depth 노이즈는 `--render-noise-mm`, `--render-stereo`, `--render-dropout`. 시작 구간 스캔은 계산 단면 그대로다.
 
 손목 기록 `wrist/<시나리오>_r<reset_id>.npz`: `depth_u16`(n,h,w, 0.01 mm 단위), `K`, `T_base_cam`(n,4,4, OpenCV 광학 좌표를

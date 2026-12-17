@@ -24,11 +24,18 @@
 | 학습과 시험이 같은 오차 생성기·같은 범위에서 나옴 | 따로 뗀 최종 묶음(`make_scenarios --holdout`, 학습 묶음과 난수 열쇠가 겹치지 않음), 범위 2배 묶음(`--range-scale 2`), depth 노이즈 민감도(`--render-stereo`, `--render-dropout`) |
 | 정답과 채점이 같은 기하 모델 기준 | 측정 오차는 명령이 아니라 Isaac 관절 실측의 FK로 잼. 모델 자체의 틀림은 시뮬레이션 안에서 드러나지 않으므로 한계로 적음 |
 | 가상 작업자는 실제 오차(특권 정보)를 봄 | 잔차·공유 제어 결과에 실제 사람이 SO-102 리더로 Isaac 화면을 보고 개입한 세션을 같이 냄 |
-| 렌더와 계산 단면의 가접 모양 차이 (Isaac 캡슐은 계산 모델 타원보다 가접 끝에서 0.3~0.5 mm 높음) | 가접 구간을 따로 집계. 없애려면 receiver 가접 모양을 계산 모델과 같게 그림 (선택, 아직 안 함) |
+| 렌더와 계산 단면의 가접 모양 차이 (Isaac 기본 캡슐은 계산 모델 타원보다 가접 끝에서 0.3~0.5 mm 높음) | 최종 검증은 receiver `--tack-shape ellipsoid`(반축 길이/2·높이·높이 = 계산 모델 `tack_height`와 같은 모양, 기본은 캡슐 그대로)로 돌림. 운동학 광선 추적은 `--raycast-tack-shape ellipsoid` |
 | 오차 범위에 실측 근거가 없음 | 범위마다 근거(카메라 사양, 지그·절단 공차, 문헌)를 적고, 범위 밖 묶음으로 넘쳤을 때의 성능을 같이 보고 |
 
-렌더 센서 쪽에서 이미 맞춘 것: 가접 높이를 측정 위치 앞뒤 ±1 mm에서만 재도록 했습니다(`depth_section.TACK_SLICE`). 패치 전체(±5 mm)로 재면
-가접 앞뒤 5 mm부터 가접 높이가 잡혀, 계산 단면으로 학습한 정책이 높이를 일찍 올렸습니다(운동학 광선 추적, T 필릿 높이 RMS 0.55 → 0.26 mm, 계산 단면 0.16 mm).
+렌더 센서 쪽에서 이미 맞춘 것 (운동학 광선 추적, 규칙 기준선, 길이 120 mm 한 편씩으로 확인):
+
+- **가접 높이를 잴 범위:** 측정 위치 앞뒤 ±1 mm에서만 잽니다(`depth_section.TACK_SLICE`). 패치 전체(±5 mm)로 재면 가접 앞뒤 5 mm부터
+  가접 높이가 잡혀, 계산 단면으로 학습한 정책이 높이를 일찍 올렸습니다(T 필릿 높이 RMS 0.55 → 0.26 mm, 계산 단면 0.16 mm).
+- **가접 그늘의 틈새:** 필릿에서 가접이 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이까지 올라가 틈새가 가접 높이만큼(코너 2.7 mm) 부풀어
+  보였습니다. 가접이 덮은 이음매 방향 구간의 웹 점은 빼고 재고, 가접이 패치를 다 덮으면 `WristSensor`가 직전 틈새를 이어 씁니다
+  (계산 단면은 가접 아래 실제 틈새를 냄). 규칙 기준선이 틈새에 따라 속도·위빙을 바꾸므로 이 차이가 높이 오차로도 번졌습니다.
+- **가접 모양:** 위 표. 코너 한 편에서 높이 RMS가 계산 단면 0.21, 캡슐 0.59(틈새 보정 뒤 0.52), 타원체 0.34 mm였습니다.
+  남은 0.13 mm는 측정 주기(0.25 s)와 시야 차이로 보고 있습니다(확인 안 함).
 
 ## 검증 절차
 
@@ -52,16 +59,16 @@
    ```
    python -m learning.shared_kinematic --policy <base-v1 policy.pt> --base-tag base-v1 --scenarios outputs\experiments\%E%\batch ^
        --split final --operator none --sensor computed --run base-v1-computed --exp %E% --jobs 8
-   python -m learning.shared_kinematic ... --sensor raycast --run base-v1-raycast
+   python -m learning.shared_kinematic ... --sensor raycast --raycast-tack-shape ellipsoid --run base-v1-raycast
    ```
 
-   raycast는 numpy 광선 추적 손목 depth(가접 캡슐 포함, 토치 가림 없음) → 렌더와 같은 단면 측정입니다. 한 장 0.2~0.4초라
+   raycast는 numpy 광선 추적 손목 depth(가접 포함, 토치 가림 없음) → 렌더와 같은 단면 측정입니다. 한 장 0.2~0.4초라
    에피소드 하나에 1~4분 걸립니다(`--raycast-period` 기본 0.25 s).
 
 3. **Isaac 렌더 센서 폐루프** (최종 결과)
 
    ```
-   터미널 1: C:\isaacsim\python.bat sim_bridge\isaac_opti3_receiver.py --lockstep --headless --exp %E% --wrist-live --depth-period 0.1
+   터미널 1: C:\isaacsim\python.bat sim_bridge\isaac_opti3_receiver.py --lockstep --headless --exp %E% --wrist-live --depth-period 0.1 --tack-shape ellipsoid
    터미널 2: python sim_bridge\policy_to_sim.py --policy <base-v1 policy.pt> --scenarios outputs\experiments\%E%\batch ^
        --split final --exp %E% --run base-v1-render --sensor render --seam-path capture --follower-urdf C:\...\opti3.urdf
    ```
@@ -102,7 +109,8 @@
 ## 알려진 차이 (렌더 센서 폐루프에 아직 남은 것)
 
 - **시작 구간 스캔:** 용접 전 시작 30 mm 스캔은 실행기에 그 동작이 없어 렌더 센서에서도 계산 단면으로 채웁니다.
-- **가접 모양:** 위 표. Isaac 캡슐과 계산 모델 타원이 다름.
+- **가접 모양:** receiver 기본(캡슐)으로 돌리면 계산 모델 타원과 다름. 최종 검증은 `--tack-shape ellipsoid`.
+- **가접 아래 틈새:** 가접이 패치를 다 덮는 동안은 직전 틈새를 이어 씀(위). 계산 단면은 그 자리의 실제 틈새.
 - **측정 주기:** 계산 단면은 물리 주기(Isaac 60 Hz, 운동학 100 Hz)마다, 렌더는 `--depth-period`(0.1 s 권장)마다. 버퍼는 이음매 거리
   1 mm 칸이라 5 mm/s에서 0.1 s 주기면 칸이 빠지지 않습니다.
 - **기록의 단면 열:** 렌더 센서 기록의 `laser` 열은 장을 받은 주기에만 값이 있고(잰 위치는 찍은 순간 실측 토치 기준) 나머지는 NaN입니다.

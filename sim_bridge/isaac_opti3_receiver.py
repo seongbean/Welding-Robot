@@ -69,6 +69,9 @@ ap.add_argument('--no-wrist-cam', action='store_true', help='손목 카메라 �
 ap.add_argument('--no-fixed-cam', action='store_true', help='고정 카메라 끄기')
 ap.add_argument('--wrist-live', action='store_true',
                 help='손목 장을 실시간 파일로 쓰고 답장에 알림 (정책 실행기 --sensor render). --exp/--depth-out 필요')
+ap.add_argument('--tack-shape', choices=('capsule', 'ellipsoid'), default='capsule',
+                help='가접 모양: capsule(기본, 예전과 같음) | ellipsoid(반축 길이/2·높이·높이 = 계산 단면 tack_height와 같은 모양, '
+                     '최종 검증 권장). 실행기 raycast는 --raycast-tack-shape')
 ap.add_argument('--fixed-show-robot', action='store_true', help='고정 카메라를 찍을 때 로봇을 숨기지 않음')
 ap.add_argument('--depth-render-defaults', action='store_true',
                 help='depth를 찍어도 Isaac 기본 렌더 설정(DLSS, 비동기 렌더)과 예전 찍기 방식(world.render 반복)을 '
@@ -241,10 +244,15 @@ class Workpiece:
         for i, t in enumerate(self.model.scn['shape']['tacks']):
             x = UsdGeom.Xform.Define(stage, f'{WP_ROOT}/tack{i}')
             op = x.AddTransformOp()
-            c = UsdGeom.Capsule.Define(stage, f'{WP_ROOT}/tack{i}/bead')
-            c.CreateAxisAttr('X')
-            c.CreateRadiusAttr(t['height'])
-            c.CreateHeightAttr(max(0.0, t['length'] - 2 * t['height']))
+            if args.tack_shape == 'ellipsoid':   # 반축 (길이/2, 높이, 높이): depth_section.tack_triangles와 같은 모양
+                c = UsdGeom.Sphere.Define(stage, f'{WP_ROOT}/tack{i}/bead')
+                c.CreateRadiusAttr(1.0)
+                c.AddScaleOp().Set(Gf.Vec3f(t['length'] / 2, t['height'], t['height']))
+            else:
+                c = UsdGeom.Capsule.Define(stage, f'{WP_ROOT}/tack{i}/bead')
+                c.CreateAxisAttr('X')
+                c.CreateRadiusAttr(t['height'])
+                c.CreateHeightAttr(max(0.0, t['length'] - 2 * t['height']))
             c.CreateDisplayColorAttr([Gf.Vec3f(0.35, 0.3, 0.25)])
             self.tacks.append((op, t['s']))
         self.true_curve = self._curve(stage, f'{WP_ROOT}/seam_true', (1, 0.1, 0.1))

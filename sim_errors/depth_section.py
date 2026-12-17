@@ -183,6 +183,7 @@ class CloudSection:
         rms = {n: float(np.sqrt(np.mean(_plane_dist(P[label == i], planes[i]) ** 2))) if counts[n] else float('nan')
                for i, n in enumerate(names)}
         # 틈새
+        gap_hidden = False
         web_pts, base_pts = P[label == 1], P[label == 0]
         pw = None if pix is None else pix[label == 1]
         if m.butt:
@@ -204,6 +205,17 @@ class CloudSection:
         else:
             nb = planes[0][1] if planes[0][1] @ z > 0 else -planes[0][1]
             hgt = (web_pts - planes[0][0]) @ nb
+            # 가접이 뿌리를 덮은 구간에서는 가장 낮은 웹 점이 가접 높이까지 올라가 틈새가 가접 높이만큼 부풀어 보인다.
+            # 계산 단면은 가접 아래 실제 틈새를 내므로, 가접이 덮은 이음매 방향 구간(+0.5 mm)의 웹 점은 빼고 잰다.
+            # 가접이 패치를 다 덮으면 틈새를 볼 수 없으므로 gap_hidden으로 알린다 (WristSensor가 직전 틈새를 이어 씀).
+            foot = self._tack_footprint(P[label < 0], planes, root, d, z, y_ax)
+            if foot is not None:
+                u = (web_pts - root) @ d
+                keep = (u < foot[0]) | (u > foot[1])
+                if keep.sum() >= 6:
+                    hgt, pw = hgt[keep], None if pw is None else pw[keep]
+                else:
+                    gap_hidden = True
             gap_meas = max(0.0, self._edge(hgt, hgt, pw))
         tops = None
         if m.butt:
@@ -234,6 +246,7 @@ class CloudSection:
             return {**fail, 'reason': 'bad_fit', 'counts': counts, 'section_mm': (np.asarray(sec) / MM).tolist(),
                     'n_patch': int(len(P))}
         return {'section': sec, 'ok': True, 's_look': s_look, 'counts': counts, 'rms': rms, 'gap': gap_meas,
+                'gap_hidden': gap_hidden,
                 'tack': tack, 'thr': thr_final, 'n_patch': int(len(P)), 'planes': planes,
                 'root': root, 'labels': label, 'points': P}
 
@@ -299,6 +312,22 @@ class CloudSection:
         return np.linalg.solve(np.stack([na, nb, d]), np.array([na @ ca, nb @ cb, d @ near]))
 
     @staticmethod
+    def _tack_footprint(rest, planes, root, d, z, y_ax, margin: float = 0.5 * MM):
+        """필릿에서 가접이 덮은 이음매 방향 구간 (u_min, u_max) [m, 뿌리 기준 d 방향]. 두 면 밖으로 0.3 mm 넘게 솟은
+        뿌리선 좌우 ±3 mm 점이 5개 미만이면 None."""
+        if not len(rest):
+            return None
+        nb_o = planes[0][1] if planes[0][1] @ z > 0 else -planes[0][1]
+        nw_o = planes[1][1] if planes[1][1] @ z > 0 else -planes[1][1]
+        rr = rest - root
+        air = (_plane_dist(rest, (planes[0][0], nb_o)) > 0.3 * MM) & (_plane_dist(rest, (planes[1][0], nw_o)) > 0.3 * MM)
+        near = air & (np.abs(rr @ y_ax) <= 3 * MM)
+        if near.sum() < 5:
+            return None
+        u = rr[near] @ d
+        return float(u.min()) - margin, float(u.max()) + margin
+
+    @staticmethod
     def _edge(c, q, pix=None, band: float = 0.3 * MM) -> float:
         """면 가장자리(c가 가장 작은 쪽)에서의 q 값. c = 가장자리 쪽으로 줄어드는 좌표(높이), q = 원하는 값.
 
@@ -355,9 +384,15 @@ def workpiece_triangles(model: PartErrorModel, s_arc: float) -> np.ndarray:
     return V[np.array(tris)]
 
 
-def tack_triangles(model: PartErrorModel, s_arc: float, n_ang: int = 16, n_cap: int = 5) -> np.ndarray:
-    """가접 캡슐의 삼각형 (n,3,3), 로봇 베이스 기준. Isaac receiver(Workpiece)와 같게 그린다: 축 = 이음매 방향(x),
-    반지름 = 가접 높이, 원통 길이 = max(0, 길이 − 2·높이), 중심 = 그 진행도의 실제 이음매 뿌리 (s_arc 변형 반영).
+TACK_SHAPES = ('capsule', 'ellipsoid')
+
+
+def tack_triangles(model: PartErrorModel, s_arc: float, n_ang: int = 16, n_cap: int = 5,
+                   shape: str = 'capsule') -> np.ndarray:
+    """가접의 삼각형 (n,3,3), 로봇 베이스 기준. Isaac receiver(Workpiece, --tack-shape)와 같게 그린다. 축 = 이음매 방향(x),
+    중심 = 그 진행도의 실제 이음매 뿌리 (s_arc 변형 반영).
+    capsule: 반지름 = 가접 높이, 원통 길이 = max(0, 길이 − 2·높이) (receiver 기본).
+    ellipsoid: 반축 (길이/2, 높이, 높이) → 이음매 방향 높이 = 높이·√(1 − (2u/길이)²), 계산 단면(tack_height)과 같은 모양.
     가접이 없으면 (0,3,3)."""
     out = []
     psi = np.linspace(0.0, 2 * math.pi, n_ang, endpoint=False)
@@ -365,10 +400,14 @@ def tack_triangles(model: PartErrorModel, s_arc: float, n_ang: int = 16, n_cap: 
         r = float(t['height'])
         if r <= 0:
             continue
-        hl = max(0.0, float(t['length']) - 2 * r) / 2
-        a1 = np.linspace(math.pi, math.pi / 2, n_cap)
-        a2 = np.linspace(math.pi / 2, 0.0, n_cap)
-        prof = np.r_[np.c_[-hl + r * np.cos(a1), r * np.sin(a1)], np.c_[hl + r * np.cos(a2), r * np.sin(a2)]]
+        if shape == 'ellipsoid':
+            a = np.linspace(math.pi, 0.0, 4 * n_cap + 1)
+            prof = np.c_[float(t['length']) / 2 * np.cos(a), r * np.sin(a)]
+        else:
+            hl = max(0.0, float(t['length']) - 2 * r) / 2
+            a1 = np.linspace(math.pi, math.pi / 2, n_cap)
+            a2 = np.linspace(math.pi / 2, 0.0, n_cap)
+            prof = np.r_[np.c_[-hl + r * np.cos(a1), r * np.sin(a1)], np.c_[hl + r * np.cos(a2), r * np.sin(a2)]]
         ring = np.stack([np.repeat(prof[:, 0], n_ang),
                          np.repeat(prof[:, 1], n_ang) * np.tile(np.cos(psi), len(prof)),
                          np.repeat(prof[:, 1], n_ang) * np.tile(np.sin(psi), len(prof))], axis=-1)

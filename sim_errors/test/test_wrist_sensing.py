@@ -69,6 +69,47 @@ def test_tack_seen_only_at_look_point():
     assert out['on']['ok'] and abs(out['on']['tack'] - 1.5 * MM) < 0.3 * MM
 
 
+def test_ellipsoid_tack_matches_computed_profile():
+    """--tack-shape ellipsoid 가접 메시의 꼭대기 높이 = 계산 단면 tack_height (가접 끝 쪽에서도), 캡슐은 끝 쪽이 더 높다."""
+    scn = _scn('fillet_t', tacks=True)
+    scn['shape']['tacks'] = [{'s': 0.5, 'length': 0.012, 'height': 0.002}]
+    m = PartErrorModel(scn)
+    p, R = m.seam_true(0.5, 0.0)
+    worst = {}
+    for shape in ('ellipsoid', 'capsule'):
+        V = tack_triangles(m, 0.0, n_ang=32, shape=shape).reshape(-1, 3)
+        q = (V - p[0]) @ R[0]          # 이음매 좌표 (x 진행, z 위)
+        xs = np.unique(np.round(q[:, 0], 7))
+        diff = []
+        for x in xs:                   # 단면 고리마다 꼭대기 높이 − 계산 단면 가접 높이
+            top = q[np.abs(q[:, 0] - x) < 1e-7, 2].max()
+            diff.append(top - float(m.tack_height(np.array([0.5 + x / m.L]))[0]))
+        worst[shape] = np.max(np.abs(diff)) / MM
+    assert worst['ellipsoid'] < 0.05, worst
+    assert worst['capsule'] > 0.5, worst          # 캡슐은 끝 쪽이 계산 모양보다 높다
+
+
+def test_gap_held_when_tack_covers_patch():
+    """필릿 가접이 패치를 다 덮으면 가장 낮은 웹 점이 가접 높이라 틈새가 부풀어 보인다 → 직전 틈새를 이어 쓴다."""
+    scn = _scn('fillet_t', tacks=True)
+    scn['shape']['tacks'] = [{'s': 0.5, 'length': 0.020, 'height': 0.002}]
+    m = PartErrorModel(scn)
+    ex = ScriptedExpert(m, np.eye(4), weld_only=True)
+    look = scn['sensors']['laser_lookahead'] / m.L
+    f = RaycastWristFeed(period=0.0)
+    f.start(m.scn)
+    secs = {}
+    for name, s_look in (('free', 0.3), ('tack', 0.5)):
+        s = s_look - look
+        f.capture(s, ex.seam_pose(s, 0.0, ex.ex['standoff_mm'] * MM), 0.0)
+        (_, secs[name]), = f.pop()
+    true_gap = float(m.section_fit(0.5, 0.0)[2])
+    assert f.stats['gap_held'] == 1
+    assert secs['tack'][2] == secs['free'][2]
+    assert abs(secs['tack'][2] - true_gap) < 0.3 * MM
+    assert secs['tack'][1] / MM > 1.5           # 가접 높이는 그대로 보임
+
+
 def test_live_file_and_isaac_feed(tmp_path):
     """receiver 실시간 파일 → IsaacWristFeed: FK 자세로 잰 단면이 광선 추적 센서와 같고, 같은 장은 한 번만, 덮어쓴 장은 놓침."""
     scn = _scn('fillet_t')
