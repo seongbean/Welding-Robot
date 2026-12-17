@@ -28,6 +28,9 @@ Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으�
   장면에 얹고 렌더 depth를 기록한다 (sim_bridge/depth_capture.py). 손목 = 용접 중 --depth-period초마다,
   고정 = 에피소드마다 한 번(로봇 숨김). 찍는 스텝에서만 렌더하므로 --headless에서도 된다. 물리·패킷 흐름은 그대로.
   비교: python -m sim_errors.compare_depth (렌더 단면 vs 계산 단면). 가정값은 sim_errors/depth_camera.py.
+- --wrist-live (--exp/--depth-out과 같이): 손목 장마다 <depth>/wrist_live/에 바로 쓰고 답장에 'wrist' 알림
+  {seq, path, q, t}를 붙인다. 정책 실행기(policy_to_sim.py / shared_to_sim.py --sensor render)가 이 장으로 단면 관측을
+  만든다 (최종 검증, docs/final-validation.md). 관측 주기에 맞춰 --depth-period 0.1을 같이 준다.
 """
 from __future__ import annotations
 
@@ -64,11 +67,17 @@ ap.add_argument('--depth-period', type=float, help='손목 카메라 찍는 주�
 ap.add_argument('--wrist-roi', type=int, help='손목 depth 저장 영역 한 변 [픽셀], 0 = 전체 (기본 256)')
 ap.add_argument('--no-wrist-cam', action='store_true', help='손목 카메라 끄기')
 ap.add_argument('--no-fixed-cam', action='store_true', help='고정 카메라 끄기')
+ap.add_argument('--wrist-live', action='store_true',
+                help='손목 장을 실시간 파일로 쓰고 답장에 알림 (정책 실행기 --sensor render). --exp/--depth-out 필요')
 ap.add_argument('--fixed-show-robot', action='store_true', help='고정 카메라를 찍을 때 로봇을 숨기지 않음')
 ap.add_argument('--depth-render-defaults', action='store_true',
                 help='depth를 찍어도 Isaac 기본 렌더 설정(DLSS, 비동기 렌더)과 예전 찍기 방식(world.render 반복)을 '
                      '그대로 둠 (기본은 끄고 렌더 완료를 기다려 찍음)')
 args = ap.parse_args()
+if args.wrist_live and not (args.depth_out or args.exp):
+    ap.error('--wrist-live에는 --exp 또는 --depth-out이 필요합니다 (손목 카메라를 켬)')
+if args.wrist_live and args.no_wrist_cam:
+    ap.error('--wrist-live와 --no-wrist-cam은 같이 쓸 수 없습니다')
 
 from isaacsim import SimulationApp  # noqa: E402
 
@@ -306,7 +315,7 @@ if args.depth_out or args.exp:
                    None if args.no_fixed_cam else dc.FIXED,
                    hide_paths=[MARKER_ROOT, WP_ROOT + '/seam_true', WP_ROOT + '/seam_est'],
                    robot_path=args.prim, fixed_hide_robot=not args.fixed_show_robot,
-                   sync=not args.depth_render_defaults, log=lambda m: print(m, flush=True))
+                   sync=not args.depth_render_defaults, log=lambda m: print(m, flush=True), live=args.wrist_live)
     out_paths.record_stage(args.exp, 'depth_capture', depth_out=depth_dir, usd=args.usd)
     print(f'[receiver] depth 기록 → {depth_dir}')
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -401,8 +410,11 @@ try:
             q_meas = robot.get_joint_positions()[idx]
             if rig is not None:
                 rig.after_step(world, seq, seq * PHYS_DT, q_meas)
-            sock.sendto(json.dumps({'q': q_meas.tolist(), 'rx': n_rx, 'seq': seq, 't': seq * PHYS_DT,
-                                    'reset_id': reset_id}).encode(), reply)
+            out = {'q': q_meas.tolist(), 'rx': n_rx, 'seq': seq, 't': seq * PHYS_DT, 'reset_id': reset_id}
+            live = rig.live_info() if rig is not None else None
+            if live is not None:
+                out['wrist'] = live
+            sock.sendto(json.dumps(out).encode(), reply)
 except KeyboardInterrupt:
     pass
 except BaseException:

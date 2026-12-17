@@ -2,7 +2,7 @@
 
 ## 요약
 
-용접 로봇은 **사람이 시작 트리거를 누르면, 계산된 이음매 경로 위에서 학습 정책이 보정값만 내고, 숙련공은 언제든 리더 암으로 보정을 더하는** 계층 구조입니다. 이 문서는 현재 설계만 다룹니다. 설계마다 검토한 대안, 고른 이유, 바꿀 때 영향받는 곳은 [용접 로봇 설계 결정](design-decisions.md)에 있습니다.
+용접 로봇은 **사람이 시작 트리거를 누르면, 계산된 이음매 경로 위에서 학습 정책이 보정값만 내고, 숙련공은 언제든 리더 암으로 보정을 더하는** 계층 구조입니다. 완성한 시스템의 최종 검증은 Isaac Sim에서 합니다(렌더 손목 depth를 관측으로 쓰는 폐루프, 학습과 겹치지 않는 시험 묶음, [최종 검증](final-validation.md)). 이 문서는 현재 설계만 다룹니다. 설계마다 검토한 대안, 고른 이유, 바꿀 때 영향받는 곳은 [용접 로봇 설계 결정](design-decisions.md)에 있습니다.
 
 ## 전체 구조
 
@@ -19,7 +19,7 @@ flowchart TD
     residual --> sum
     human --> sum
     sum --> ik["IK와 안전<br/>FollowerStepper, 하드 인터록 최우선"]
-    ik --> robot["opti3 (Isaac Sim) · 검증용 팔로워 암<br/>손목 depth 단면, 진행도 관측"]
+    ik --> robot["opti3 (Isaac Sim, 최종 검증)<br/>손목 depth 단면, 진행도 관측"]
     robot -. 관측 피드백, 매 주기 다음 추론에 사용 .-> base
     classDef learned fill:#e7f1fb,stroke:#2f6fd0,stroke-width:2px,color:#1a1a1a
     class base learned
@@ -134,7 +134,7 @@ $$
 | 가상 작업자와 운동학 공유 제어 ([`virtual_operator.py`](../learning/virtual_operator.py), [`shared_kinematic.py`](../learning/shared_kinematic.py)) | Isaac 없이 base-v1 + 가상 작업자(실제 이음매를 보고 지연·문턱을 두고 리더를 움직임)로 합성 개입 에피소드 생성, 같은 공유 제어 규칙과 기록 형식 | 잔차 모델 사전학습 데이터와 운동학 비교 실험 |
 | 잔차 모델 ([`train_residual.py`](../learning/train_residual.py), [`residual_policy.py`](../learning/residual_policy.py), [`residual_experiment.py`](../learning/residual_experiment.py)) | MLP·묶음 MLP·ACT·Diffusion 잔차 학습, 묶음 이어 붙이기·게이트·퍼짐 축소 실행기, R0~R4 운동학 비교 | 비교 실험으로 잔차 형태를 정함 ([잔차 모방학습 정책 설계](residual-imitation.md)) |
 
-새로 필요한 것은 단계 상태기계의 임계값 확정(Isaac 기록으로)과 실기 장치 연결, 이음매 경로 계층(시뮬에서는 USD 모재에서 추출), 잔차 모델, 실기 쪽 시작 트리거·클러치 장치·오프셋 초기화 버튼과 정책 추론 연결, 실기 개입의 LeRobotDataset 기록입니다.
+새로 필요한 것은 단계 상태기계의 임계값 확정(Isaac 전체 주기 기록으로)과 최종 검증 실행(렌더 센서 폐루프, [최종 검증](final-validation.md))입니다. 실기 장치 연결(시작 트리거·클러치 장치·오프셋 초기화 버튼, 실제 카메라, 팔로워 암)은 최종 검증이 Isaac이라 지금 범위 밖입니다.
 
 **텔레옵 방식:** 리더 손끝의 움직임을 토치 끝이 따라가는 TCP 방식입니다. 이음매 좌표 보정과 사람 보정 더하기는 둘 다 TCP 변화량을 전제로 합니다.
 
@@ -163,6 +163,7 @@ $$
 ## 관련 문서
 
 - [설계 결정](design-decisions.md): 설계마다 검토한 대안, 고른 이유, 바꿀 때 영향받는 곳.
+- [최종 검증](final-validation.md): Isaac Sim 최종 검증의 범위, 시뮬레이션만으로 검증할 때의 위험과 대응, 절차, 합격 기준(제안).
 - [잔차 모방학습 정책 설계](residual-imitation.md): 잔차 모델을 Diffusion/ACT 묶음 모델로 바꾸는 설계와 비교 실험 계획.
 - [weld_teleop/README.md](../weld_teleop/README.md): ROS2 텔레옵 노드 구성과 실행 방법.
 - [sim_bridge/README.md](../sim_bridge/README.md): 리더 암으로 Isaac Sim 안의 opti3를 움직이는 구성과 실행 방법.

@@ -1,7 +1,7 @@
 # 용접 로봇 (Welding-Robot)
 
 사람이 시작 트리거를 누르면 계산된 이음매 경로 위에서 학습 정책이 보정값만 내고, 숙련공은 언제든 리더 암으로 보정을 더하는 용접 로봇입니다.
-설계는 [아키텍처](docs/architecture.md), 설계마다 검토한 대안과 이유는 [설계 결정](docs/design-decisions.md)에 있습니다.
+설계는 [아키텍처](docs/architecture.md), 설계마다 검토한 대안과 이유는 [설계 결정](docs/design-decisions.md)에 있습니다. 최종 검증은 Isaac Sim에서 합니다 ([최종 검증](docs/final-validation.md)).
 
 ## 폴더
 
@@ -16,7 +16,7 @@
 | `common/` | 공용 코드 (산출물 경로 규약 `paths.py`) |
 | `tools/` | 하드웨어 점검 스크립트 (`leader_probe.py`, `so102_urdf_check.py`) |
 | `assets/isaac/` | Isaac Sim 장면 (`opti3_welding_scene/posco_torch.usd`) |
-| `docs/` | [아키텍처](docs/architecture.md), [설계 결정](docs/design-decisions.md), [잔차 모방학습 설계](docs/residual-imitation.md), [고정 기본 정책](docs/policies.md), [산출물 규약](docs/outputs.md), [실험 기록](docs/experiments/README.md) |
+| `docs/` | [아키텍처](docs/architecture.md), [설계 결정](docs/design-decisions.md), [최종 검증 (Isaac)](docs/final-validation.md), [잔차 모방학습 설계](docs/residual-imitation.md), [고정 기본 정책](docs/policies.md), [산출물 규약](docs/outputs.md), [실험 기록](docs/experiments/README.md) |
 | `outputs/` | 실행 산출물 (git에 넣지 않음, [산출물 규약](docs/outputs.md)) |
 
 ## 빠른 시작

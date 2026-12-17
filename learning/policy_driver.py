@@ -31,10 +31,11 @@ class PolicyDriver:
     expert: 같은 모재 모델의 규칙 전문가 (용접 구간만). 토치 롤 기준(홈 자세)과 시작 자세, 속도·위빙 규칙(비교용)만 빌린다."""
 
     def __init__(self, policy, model: PartErrorModel, expert: ScriptedExpert, sensor_seed: int = 0,
-                 fps: int = FPS, warn=print):
+                 fps: int = FPS, warn=print, sensor=None):
         if not expert.weld_only:
             raise ValueError('정책 실행은 용접 구간만 담은 시나리오(episode.weld_only, make_scenarios --batch)만 지원합니다')
         self.policy, self.m, self.ex = policy, model, expert
+        self.sensor = sensor        # sim_errors.wrist_sensing 센서 (렌더·광선 추적 손목 depth). None = 계산 단면
         self.cfg = model.scn['expert']
         self.mode = expert.mode
         self.rng = np.random.default_rng(sensor_seed)
@@ -66,10 +67,24 @@ class PolicyDriver:
         T[:3, 3] = p_e + R_e @ np.array([0.0, (c[0] + weave_mm) * MM, (self.cfg['standoff_mm'] + c[1]) * MM])
         return T
 
+    def sense(self, s: float, T_meas: np.ndarray) -> np.ndarray:
+        """단면 측정을 버퍼에 넣고 이번 주기 기록할 단면(5,)을 돌려준다. 센서가 없으면 계산 단면(토치 앞 lookahead),
+        있으면 그 센서가 이번 주기까지 잰 렌더 단면들 (잰 위치 = 찍은 순간 실측 토치 기준, 없으면 NaN)."""
+        if self.sensor is None:
+            laser = self.m.laser(s, s, self.rng)
+            self.buf.add(s + self.look, laser)
+            return laser
+        if hasattr(self.sensor, 'capture'):          # 광선 추적: 지금 실측 토치 자세로 찍음 (s_arc = 진행도)
+            self.sensor.capture(self.t, T_meas, s)
+        laser = np.full(5, np.nan)
+        for s_meas, sec in self.sensor.pop():
+            self.buf.add(s_meas, sec)
+            laser = sec
+        return laser
+
     def step(self, dt: float, T_meas: np.ndarray) -> dict:
         s = self.s
-        laser = self.m.laser(s, s, self.rng)
-        self.buf.add(s + self.look, laser)
+        laser = self.sense(s, T_meas)
         weave = self.amp * math.sin(self.phase)
         if self.t + 1e-9 >= self.next_t:
             vals, valid = self.buf.query(s)

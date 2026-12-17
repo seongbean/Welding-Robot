@@ -217,8 +217,7 @@ class SharedDriver(PolicyDriver):
         if self.s_expect is not None and abs(self.s - self.s_expect) * self.m.L > self.jump_mm * MM:
             self.residual_event('s_jump')
         s = self.s
-        laser = self.m.laser(s, s, self.rng)
-        self.buf.add(s + self.look, laser)
+        laser = self.sense(s, T_meas)
         weave = self.amp * math.sin(self.phase)
         tick = self.t + 1e-9 >= self.next_t
         obs = np.full(61, np.nan, dtype=np.float32)

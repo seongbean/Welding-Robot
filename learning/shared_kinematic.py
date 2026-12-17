@@ -31,6 +31,9 @@ residual_frames로 잔차 학습 프레임을 만든다.
 - --cam-bias-random 좌우,높이,작업각,진행각: 에피소드마다 ±값 안에서 고르게 뽑은 치우침을 --cam-bias(또는 시나리오 값)
   위에 더한다 (잔차가 배울 수 없는 음성 시험 B, 시험 전용). 난수는 시나리오 이름과 --seed로 정해진다.
 - --pick N: 시편군마다 N개를 강도 비율대로 고르게 고른다 (--per-family는 이름순 앞 N개라 깨끗함·가혹에 치우침).
+- --sensor raycast: 단면 관측을 계산 단면 대신 numpy 광선 추적 손목 depth → 점군 단면 측정으로 만든다
+  (sim_errors/wrist_sensing.py, Isaac 렌더 센서와 같은 측정 경로). --render-noise-mm·--render-stereo·--render-dropout으로
+  depth 노이즈. 기본 computed는 예전과 같다. 최종 검증 절차는 docs/final-validation.md.
 """
 from __future__ import annotations
 
@@ -80,14 +83,17 @@ def name_seed(name: str, seed: int = 0) -> int:
 
 def run_episode(policy, scn: dict, human_cfg: dict, operator='standard', sensor_seed: int = 0,
                 op_seed: int = 0, residual=None, dt: float = 0.01, residual_off_s: float = 0.0, seam=None,
-                name: str = '') -> tuple[Recorder, str, dict]:
+                name: str = '', sensor=None) -> tuple[Recorder, str, dict]:
     """운동학 공유 제어 한 에피소드. operator: 성격 이름(make_style), OperatorStyle, 또는 'none'.
     seam: seam_path.runtime.SeamPathSource면 추정 경로를 이음매 경로 모듈로 (name = 시나리오 이름).
+    sensor: sim_errors.wrist_sensing 센서 (광선 추적 손목 depth 단면). None = 계산 단면.
     반환: (기록, 'done' 또는 'timeout', 작업자 설정)."""
     model = PartErrorModel(scn)
     if seam is not None:
         seam.apply(model, name)
     expert = ScriptedExpert(model, default_home_pose(), weld_only=True)
+    if sensor is not None:
+        sensor.start(model.scn, seed=sensor_seed)
     human = HumanCorrection(**human_cfg)
     if operator == 'none':
         op = NoOperator()
@@ -96,7 +102,7 @@ def run_episode(policy, scn: dict, human_cfg: dict, operator='standard', sensor_
         style = operator if isinstance(operator, OperatorStyle) else make_style(operator, rng)
         op = VirtualOperator(style, human, rng)
     drv = SharedDriver(policy, model, expert, human, op, residual=residual, sensor_seed=sensor_seed,
-                       residual_off_s=residual_off_s)
+                       residual_off_s=residual_off_s, sensor=sensor)
     rec = Recorder()
     T_meas = expert.start_pose()
     r = {'done': False}
@@ -166,9 +172,11 @@ def _job(job: dict) -> dict:
         res_cfg = res.config()
     scn = job['scn']
     t0 = time.time()
+    from sim_errors import wrist_sensing
+    sensor = wrist_sensing.from_dict(job.get('sensor'))
     rec, result, op_cfg = run_episode(_WORKER[path], scn, job['human'], job['operator'], job['sensor_seed'],
                                       job['op_seed'], residual=res, residual_off_s=job.get('residual_off', 0.0),
-                                      seam=job.get('seam'), name=job['name'])
+                                      seam=job.get('seam'), name=job['name'], sensor=sensor)
     out = os.path.join(job['out'], job['name'] + ('.npz' if result == 'done' else '.failed.npz'))
     timing = None
     if res is not None:
@@ -179,9 +187,11 @@ def _job(job: dict) -> dict:
              residual_timing=timing, residual_off_s=job.get('residual_off', 0.0), sensor_seed=job['sensor_seed'],
              operator=op_cfg,
              operator_spec=job['operator'], op_seed=job['op_seed'], human=job['human'],
-             cam_bias=cam_bias(scn).tolist())
+             cam_bias=cam_bias(scn).tolist(), sensor=sensor.summary() if sensor is not None else 'computed')
     rows = {k: np.array(v) for k, v in rec.rows.items()}
     row = episode_row(rows, scn, os.path.basename(out))
+    if sensor is not None:
+        row['sensor_ok_rate'] = sensor.summary()['ok_rate']
     row.update(result=result, seconds=time.time() - t0)
     if timing:
         row['res_p99_ms'] = timing['p99_ms']
@@ -196,6 +206,8 @@ def report_row(path: str) -> dict | None:
     r = episode_row(rec, scn, os.path.basename(path))
     r['operator'] = (meta.get('operator') or {}).get('name')
     r['cam_bias'] = cam_bias(scn).tolist()
+    if isinstance(meta.get('sensor'), dict):
+        r['sensor_ok_rate'] = meta['sensor'].get('ok_rate')
     if (meta.get('residual_timing') or {}).get('n'):
         r['res_p99_ms'] = meta['residual_timing']['p99_ms']
     return r
@@ -316,8 +328,11 @@ def main(argv=None):
     ap.add_argument('--report-only', action='store_true', help='실행 없이 --out의 기록으로 요약만')
     from seam_path import runtime as seam_runtime
     seam_runtime.add_args(ap)
+    from sim_errors import wrist_sensing
+    wrist_sensing.add_args(ap, kinds=('computed', 'raycast'))
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
+    sensor_spec = wrist_sensing.spec_dict(args)
     seam = seam_runtime.from_args(args)
     if args.report_only:
         if not args.out:
@@ -353,7 +368,7 @@ def main(argv=None):
                        out=out, n=len(todo), pick=args.pick, cam_bias_random=args.cam_bias_random,
                        residual=args.residual, residual_sha256=res_sha, gate=not args.no_gate,
                        spread=not args.no_spread, residual_off_s=args.residual_off,
-                       seam_path=seam.config() if seam else 'scenario')
+                       seam_path=seam.config() if seam else 'scenario', sensor=sensor_spec or 'computed')
     jobs = []
     for name, scn in todo:
         if args.cam_bias is not None:
@@ -367,7 +382,8 @@ def main(argv=None):
         jobs.append({'policy': args.policy, 'sha256': digest, 'tag': tag, 'scn': scn, 'name': name, 'out': out,
                      'human': human, 'operator': args.operator, 'sensor_seed': name_seed(name),
                      'op_seed': name_seed(name, args.seed + 1), 'residual': args.residual, 'residual_sha256': res_sha,
-                     'gate': not args.no_gate, 'spread': not args.no_spread, 'residual_off': args.residual_off, 'seam': seam})
+                     'gate': not args.no_gate, 'spread': not args.no_spread, 'residual_off': args.residual_off, 'seam': seam,
+                     'sensor': sensor_spec})
     print(f'시나리오 {len(todo)}개 (나눔 {args.split}), 새로 돌릴 것 {len(jobs)}개, 작업자 {args.operator}, '
           f'카메라 보정 오차 {args.cam_bias or "시나리오 값"} → {os.path.abspath(out)}', flush=True)
     t0 = time.time()

@@ -10,6 +10,8 @@
 - <out>/fixed/<시나리오 이름>_r<reset_id>.npz : 이음매 경로 모듈(ICP)과 맞춘 형식. depth (H,W) float32 m (0 = 없음),
   K, T_base_cam (4,4), scenario (JSON, 배치 반영), T_place (4,4), s_arc. 더해서 camera, seq, t, reset_id, q,
   T_base_cam_cmd (놓은 자세), view, proj
+- live=True (receiver --wrist-live): 손목 장마다 <out>/wrist_live/<seq % RING>.npz도 바로 쓰고(sim_errors/wrist_sensing.py
+  save_live), live_info()로 receiver 답장에 알린다. 정책 실행기 --sensor render가 이것을 단면 관측으로 쓴다.
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ def gf_to_np(m) -> np.ndarray:
 class DepthRig:
     def __init__(self, stage, T_world_base: np.ndarray, out_dir: str, wrist: dict | None, fixed: dict | None,
                  hide_paths=(), robot_path: str = '/World/indy', fixed_hide_robot: bool = True,
-                 settle_steps: int = 30, extra_renders: int = 2, sync: bool = True, log=print):
+                 settle_steps: int = 30, extra_renders: int = 2, sync: bool = True, log=print, live: bool = False):
         import omni.replicator.core as rep
         self.rep = rep
         self.stage = stage
@@ -115,6 +117,11 @@ class DepthRig:
         self.errors: dict[str, int] = {}
         self.T_tcp_cam = None
         self.T_fixed_cmd = np.eye(4)
+        self.live = bool(live) and wrist is not None
+        self.live_dir = os.path.join(out_dir, 'wrist_live')
+        self._live = None              # 지금 에피소드의 마지막 실시간 장 {'seq', 'path', 'q', 't'}
+        if self.live:
+            log(f'[depth] 손목 장을 실시간으로 넘깁니다 → {self.live_dir} (정책 실행기 --sensor render)')
 
     # --- 렌더 제품 켜고 끄기 (찍을 때만 렌더해 속도 유지)
     def _updates(self, name: str, on: bool) -> None:
@@ -147,6 +154,7 @@ class DepthRig:
             self.steps_in_ep = 0
             self.fixed_done = False
             self.last_wrist_t = -1e9
+            self._live = None
         self.last_packet_step = self.steps_in_ep
         phase = str(scene.get('phase', ''))
         if self.phase == 'weld' and phase != 'weld':
@@ -307,8 +315,18 @@ class DepthRig:
                      ('q', np.asarray(q, dtype=float)), ('seq', seq), ('t', t), ('s_arc', self.s_arc),
                      ('view', view), ('proj', proj)):
             b.setdefault(k, []).append(v)
+        if self.live:
+            from sim_errors.wrist_sensing import live_path, save_live
+            path = live_path(self.live_dir, seq)
+            save_live(path, depth[v0:v0 + h, u0:u0 + w], dc.crop_K(dc.intrinsics(s), u0, v0), self.T_tcp_cam, q, seq, t,
+                      self.s_arc, s)
+            self._live = {'seq': int(seq), 'path': os.path.abspath(path), 'q': [float(x) for x in q], 't': float(t)}
         if len(b['t']) % SAVE_EVERY == 0:   # 중간에도 파일로 (receiver를 그냥 닫아도 남게)
             self._write_wrist()
+
+    def live_info(self) -> dict | None:
+        """답장에 붙일 마지막 실시간 손목 장 (없으면 None)."""
+        return self._live if self.live else None
 
     def _stem(self) -> str:
         return f'{os.path.splitext(os.path.basename(self.key[0]))[0]}_r{self.key[1]}'
