@@ -142,7 +142,7 @@ copy outputs\experiments\20261123-kin-4fam\runs\mlp_all\policy.pt outputs\experi
 python -m learning.residual_experiment --exp %E% --jobs 8
 ```
 
-- 단계(`--stage data,train,eval,latency,report`, 기본 전부): 학습 기록(작업자 `standard`, 시편군마다 `--train-pick` 100), 검증(10), 시험
+- 단계(`--stage data,train,eval,latency,unseen,report`, 기본 전부): 학습 기록(작업자 `standard`, 시편군마다 `--train-pick` 100), 검증(10), 시험
   시편군마다 `--test-pick` 12개를 작업자 없음(`R0/test_A`)·있음(`R0/test_A_op`)·에피소드별 치우침 더함(`R0/test_B`)으로 만들고,
   `--models` × `--sizes 25,50,100,200,400` × `--seeds 0,1,2`를 학습한다(`runs/<모델>_n<N>_s<시드>/residual.pt`).
 - 작업자 없는 시험(A, B)은 R0 기록을 잔차를 켠 것처럼 다시 계산한다(`residual_policy.replay`). 잔차는 자기 관측을 바꾸지 않아
@@ -150,6 +150,12 @@ python -m learning.residual_experiment --exp %E% --jobs 8
 - latency 단계: `--judge-sizes` × 첫 시드 모델을 제어 장치(`--latency-device`, 기본 auto = CUDA 있으면 GPU)에 올려 10 Hz로 600번
   부르고 p99를 잰다(입력 복사·동기화 포함, 모델당 약 1분). 채택 판단은 이 p99로, eval의 CPU 1스레드 p99는 참고로 적는다.
   Isaac 실행기(`shared_to_sim.py`)는 잔차와 기본 정책을 CUDA가 보이면 GPU에서 돌린다(`--residual-device`, `--policy-device`, 기본 auto).
+  Isaac 렌더를 켠 채 같은 PC에서 잴 때는 `--stage latency --latency-label isaac`(→ `latency_cuda_isaac.json`, 판단에 먼저 씀).
+  nvidia-smi가 있으면 재는 동안 GPU 메모리·사용률도 적는다.
+- unseen 단계: 학습에 안 쓴 고정 치우침 묶음(`--unseen-bias`, 세미콜론으로 여럿, 기본 `0,0,0,0;0,0.25,0.5,0;0,1,2,0;0,0.3,-0.7,0`)마다
+  같은 시험 시나리오로 R0 기록(`R0/test_U_<값>`)을 만들고 모든 모델을 다시 계산하며, `--op-sizes`·`--op-seeds`는 가상 작업자 닫힌 루프도
+  돈다(`test_U_<값>_op`, `--unseen-op 0`이면 안 함). 치우침은 관측에 보이지 않아 잔차는 학습 값에 맞춘 보정을 그대로 낸다. 보고서에
+  표로만 적고 채택 판단에는 넣지 않는다.
 - 보고서 `<실험>/report.md`(+ `residual_summary.json`): 시험 A 남은 오차·헛보정·해로운 보정·추론 p99, 작업자 개입(클러치 횟수·쥔 시간),
   시험 B(배울 수 없는 몫을 건드리지 않나), 오프라인 지표, 채택 판단(R1 대비 높이·작업각 오차 10% 또는 쥔 시간 20% 감소, 헛보정 그대로,
   제어 장치 p99 20 ms 이하).
