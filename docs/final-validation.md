@@ -88,12 +88,14 @@
    - 실제 사람, Isaac: `shared_to_sim --sensor render --residual <residual.pt>`로 치우침 묶음을 (receiver는 3단계와 같게). 클러치는 키보드(`--clutch key`)를
      권장합니다 (SO-102 그리퍼는 쉴 때 클러치가 ON으로 읽힘).
    - 보정 치우침은 학습 값(높이 0.5 mm, 작업각 1°) 묶음과, 학습과 다른 크기·방향 묶음(재보정 흉내, 예: 0,0.3,-0.7,0)을 나눠 봅니다.
+     운동학은 `residual_experiment --stage unseen,report`(`--unseen-bias`)가 한 번에 돕니다.
      학습과 같은 값만으로는 합격으로 보지 않습니다. 에피소드마다 다른 치우침(시험 B)은 거짓 보정 확인용입니다.
    - 사람 세션: 실기에서 모으려던 실제 리더 개입(미세조정 20~50개, 비교 50~100개)은 Isaac 화면을 보고 리더로 개입한 세션으로 대신합니다.
      잔차를 켠 세션과 끈 세션을 같은 시나리오로 모아 재개입 시간을 비교합니다. 작업자가 한 명이면 그 사실을 결과에 적습니다.
 
 6. **추론 지연**: Isaac receiver를 3단계처럼 렌더(`--wrist-live`, 고정 카메라)를 켜고 돌리는 동안, 같은 PC에서
-   `python -m learning.residual_experiment --exp <잔차 실험 ID> --stage latency`로 잔차 추론을 10 Hz로 불러 p99를 잽니다
+   `python -m learning.residual_experiment --exp <잔차 실험 ID> --stage latency,report --latency-label isaac`로 잔차 추론을 10 Hz로 불러 p99를 잽니다
+   (결과 `latency_cuda_isaac.json`, 채택 판단에 이 값을 먼저 씀, 재는 동안 nvidia-smi GPU 메모리·사용률도 같이 적음)
    (이 단계는 기록된 기본 정책 출력을 넣으므로 기본 정책 MLP 시간은 들어가지 않습니다).
    lockstep 결과는 추론 시간을 드러내지 않으므로 이 값으로 판단합니다. 같은 시각 `nvidia-smi`로 GPU 메모리도 기록합니다
    (렌더 캡처 중 GPU 메모리 부족으로 receiver가 멈춘 적이 있음, [20261217-seam-runtime](experiments/20261217-seam-runtime.md)).

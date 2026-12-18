@@ -119,7 +119,7 @@ def test_train_and_experiment_pipeline(tmp_path, monkeypatch):
     exp_main(['--exp', '20990101-res', '--policy', 'rule', '--base-tag', '', '--train-pick', '1', '--val-pick', '1',
               '--test-pick', '1', '--sizes', '2', '--seeds', '0', '--op-sizes', '2', '--judge-sizes', '2',
               '--op-residual-off', '0,3', '--latency-device', 'cpu', '--latency-calls', '12', '--latency-warmup', '2',
-              '--latency-period', '0.01',
+              '--latency-period', '0.01', '--unseen-bias', '0,0.3,-0.7,0',
               '--jobs', '1', '--steps-scale', '0.002'])
     assert (X / 'runs' / 'diffusion_n2_s0' / 'residual.pt').exists()
     log = json.loads((X / 'runs' / 'act_n2_s0' / 'train_log.json').read_text(encoding='utf-8'))
@@ -138,6 +138,22 @@ def test_train_and_experiment_pipeline(tmp_path, monkeypatch):
     assert summary['verdict']['diffusion_n2']['p99_ms'] == lat['p99_ms']
     text = (X / 'report.md').read_text(encoding='utf-8')
     assert 'R4 Diffusion' in text and '시험 B' in text and '제어 장치 추론 시간' in text
+    # 학습에 안 쓴 치우침: R0 기록에 그 값, 모든 모델 재계산, 작업자 닫힌 루프, 보고서 표
+    tag = 'U_0_0.3_-0.7_0'
+    _, _, mu = load_episode(str(next((X / 'runs' / 'R0' / f'test_{tag}').glob('*.npz'))))
+    assert np.allclose(mu['cam_bias'], [0, 0.3e-3, np.radians(-0.7), 0])
+    assert (X / 'runs' / 'act_n2_s0' / f'replay_test_{tag}.json').exists()
+    assert (X / 'runs' / 'act_n2_s0' / f'test_{tag}_op' / 'eval_shared.json').exists()
+    assert (X / 'runs' / 'R0' / f'test_{tag}_op' / 'eval_shared.json').exists()
+    assert '학습에 안 쓴 고정 치우침' in text and summary['runs']['act_n2_s0'][f'test_{tag}']
+    # Isaac 렌더 중 잰 추론 시간(이름표)이 있으면 판단에 그 값을 먼저 씀
+    exp_main(['--exp', '20990101-res', '--stage', 'latency,report', '--sizes', '2', '--seeds', '0', '--op-sizes', '2',
+              '--judge-sizes', '2', '--models', 'diffusion', '--latency-device', 'cpu', '--latency-calls', '8',
+              '--latency-warmup', '1', '--latency-period', '0', '--latency-label', 'isaac', '--unseen-bias', ''])
+    lat_i = json.loads((X / 'runs' / 'diffusion_n2_s0' / 'latency_cpu_isaac.json').read_text(encoding='utf-8'))
+    assert lat_i['label'] == 'isaac' and lat_i['n'] == 8
+    summary = json.loads((X / 'residual_summary.json').read_text(encoding='utf-8'))
+    assert list(summary['runs']['diffusion_n2_s0']['latency'])[0] == 'cpu_isaac'
     _, scn, meta = load_episode(str(next((X / 'runs' / 'R0' / 'test_B').glob('*.npz'))))
     assert not np.allclose(meta['cam_bias'], [0, 0.5e-3, np.radians(1.0), 0])     # 에피소드별 치우침이 더해짐
     # 이미 있는 결과는 건너뜀

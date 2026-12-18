@@ -28,10 +28,18 @@ docs/residual-imitation.md "평가 계획"과 Claude Doc "잔차 모델이 학�
 4. latency: 제어 장치에서 잔차 한 번 부르는 시간. --judge-sizes × 첫 시드 모델을 --latency-device(기본 auto =
    CUDA 있으면 GPU)에 올려 R0 시험 A 관측을 10 Hz 주기(--latency-period)로 --latency-calls번 넣는다 (앞
    --latency-warmup번은 버림). 입력 복사·결과 동기화 포함. → runs/<run>/latency_<cuda|cpu>.json
-5. report: <실험>/report.md, <실험>/residual_summary.json. 오차는 명령 기준 RMS (운동학이라 측정과 같음).
+   Isaac 렌더를 켠 채 잴 때는 --latency-label isaac → latency_<cuda|cpu>_isaac.json (채택 판단은 이름표 붙은 GPU 값을
+   먼저 씀, docs/final-validation.md 6단계). nvidia-smi가 있으면 재는 동안 GPU 메모리·사용률을 1초마다 같이 적는다.
+5. unseen: 학습에 안 쓴 고정 치우침 묶음(--unseen-bias, 세미콜론으로 여럿)마다 같은 시험 시나리오로
+   - runs/R0/test_<U 이름>: 작업자 없음 → 모든 모델·크기·시드를 다시 계산 (runs/<run>/replay_test_<U 이름>.json)
+   - runs/R0/test_<U 이름>_op와 runs/<run>/test_<U 이름>_op: 가상 작업자 닫힌 루프 (--op-sizes × --op-seeds, --unseen-op 0이면 안 함)
+   U 이름은 값에서 만든다 (예: 0,0.3,-0.7,0 → U_0_0.3_-0.7_0). 입력에는 치우침이 보이지 않으므로, 잔차는 학습 때 치우침에
+   맞춘 보정을 그대로 낸다: 이 시험은 "재보정 뒤 잔차를 그대로 두면 얼마나 해로운가, 작업자가 얼마나 되찾나"를 잰다.
+6. report: <실험>/report.md, <실험>/residual_summary.json. 오차는 명령 기준 RMS (운동학이라 측정과 같음).
    채택 판단 (docs/residual-imitation.md "채택 기준"): --judge-sizes 크기에서 R2~R4가 R1보다
    (가) 높이·작업각 남은 오차 평균 10% 이상 감소 또는 (나) 작업자 쥔 시간 20% 이상 감소, 헛보정이 늘지 않음
-   (R1 + 1%p 이내), 제어 장치 추론 p99 20 ms 이하 (latency 결과, 없으면 eval의 CPU 1스레드 p99).
+   (R1 + 1%p 이내), 제어 장치 추론 p99 20 ms 이하 (latency 결과: 이름표 붙은 GPU(Isaac 렌더 중) → GPU → CPU,
+   없으면 eval의 CPU 1스레드 p99). 학습에 안 쓴 치우침은 표로만 적고 판단에는 넣지 않는다.
    CPU 1스레드 p99는 GPU 없는 장치용 참고로 따로 적는다.
 """
 from __future__ import annotations
@@ -58,6 +66,9 @@ MODELS = ('mlp', 'chunk_mlp', 'act', 'diffusion')
 P99_MS = 20.0     # 추론 예산: 10 Hz 주기의 5분의 1, 제어 장치에서 (docs/residual-imitation.md "추론 예산")
 R_NAME = {'mlp': 'R1 MLP', 'chunk_mlp': 'R2 묶음 MLP', 'act': 'R3 ACT', 'diffusion': 'R4 Diffusion'}
 FAMILIES = ('fillet_t', 'fillet_corner', 'butt_v', 'pipe_girth')
+# 학습에 안 쓴 고정 치우침 [좌우 mm, 높이 mm, 작업각 deg, 진행각 deg]: 재보정으로 0이 됨, 같은 방향 절반, 같은 방향 두 배,
+# 크기·방향이 다름 (docs/final-validation.md 5단계의 예)
+UNSEEN_BIAS = '0,0,0,0;0,0.25,0.5,0;0,1,2,0;0,0.3,-0.7,0'
 
 
 def ints(s: str) -> list[int]:
@@ -66,6 +77,23 @@ def ints(s: str) -> list[int]:
 
 def run_name(model: str, n: int, seed: int) -> str:
     return f'{model}_n{n}_s{seed}'
+
+
+def unseen_tag(bias: str) -> str:
+    """치우침 값 → 폴더 이름 (0,0.3,-0.7,0 → U_0_0.3_-0.7_0)."""
+    return 'U_' + '_'.join(f'{float(v):g}' for v in bias.split(','))
+
+
+def unseen_list(spec: str) -> list[str]:
+    out = []
+    for b in (spec or '').split(';'):
+        b = b.strip()
+        if b:
+            v = [float(x) for x in b.split(',')]
+            if len(v) != 4:
+                raise ValueError(f'치우침은 좌우,높이,작업각,진행각 네 값: {b}')
+            out.append(','.join(f'{x:g}' for x in v))
+    return out
 
 
 def op_dir(off: float) -> str:
@@ -155,12 +183,66 @@ def _init_worker():
 
 # ---------------------------------------------------------------- 제어 장치 추론 시간
 
-def latency_tag(device: str) -> str:
-    return 'cuda' if device.startswith('cuda') else 'cpu'
+def latency_tag(device: str, label: str = '') -> str:
+    t = 'cuda' if device.startswith('cuda') else 'cpu'
+    return f'{t}_{label}' if label else t
+
+
+def latency_rank(key: str) -> int:
+    """채택 판단에 쓸 추론 시간 고르는 순서: 이름표 붙은 GPU(Isaac 렌더 중) → GPU → 이름표 붙은 CPU → CPU."""
+    if key.startswith('cuda_'):
+        return 0
+    if key == 'cuda':
+        return 1
+    return 2 if key.startswith('cpu_') else 3
+
+
+class GpuSampler:
+    """nvidia-smi로 GPU 메모리·사용률을 period초마다 적는다 (없으면 아무것도 안 함)."""
+
+    def __init__(self, period: float = 1.0):
+        import shutil
+        import threading
+        self.exe = shutil.which('nvidia-smi')
+        self.period, self.samples = period, []
+        self._stop = threading.Event()
+        self._th = threading.Thread(target=self._run, daemon=True) if self.exe else None
+
+    def _query(self):
+        try:
+            out = subprocess.run([self.exe, '--query-gpu=memory.used,memory.total,utilization.gpu',
+                                  '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout
+            used, total, util = (float(x) for x in out.splitlines()[0].split(','))
+            self.samples.append((used, total, util))
+        except Exception:   # noqa: BLE001 - 측정 보조라 실패해도 추론 시간은 잰다
+            pass
+
+    def _run(self):
+        while not self._stop.is_set():
+            self._query()
+            self._stop.wait(self.period)
+
+    def __enter__(self):
+        if self._th:
+            self._th.start()
+        return self
+
+    def __exit__(self, *exc):
+        if self._th:
+            self._stop.set()
+            self._th.join(timeout=10)
+
+    def summary(self) -> dict:
+        if not self.samples:
+            return {}
+        a = np.asarray(self.samples)
+        return {'gpu_mem_used_mb_min': float(a[:, 0].min()), 'gpu_mem_used_mb_max': float(a[:, 0].max()),
+                'gpu_mem_total_mb': float(a[0, 1]), 'gpu_util_pct_mean': float(a[:, 2].mean()),
+                'gpu_util_pct_max': float(a[:, 2].max()), 'gpu_samples': int(len(a))}
 
 
 def latency_bench(residual: str, r0_dir: str, device: str = 'auto', calls: int = 600, warmup: int = 20,
-                  period: float = 0.1) -> dict:
+                  period: float = 0.1, label: str = '') -> dict:
     """잔차 모델을 device에 올리고 R0 기록의 정책 주기 관측을 차례로 넣어 한 번 부르는 시간을 잰다.
     period > 0이면 실제 제어처럼 그 주기에 맞춰 부른다 (쉬는 동안 GPU 클럭이 내려가는 효과까지 포함).
     에피소드가 바뀌면 reset(). 앞 warmup번(첫 호출 준비 시간)은 버린다."""
@@ -176,6 +258,8 @@ def latency_bench(residual: str, r0_dir: str, device: str = 'auto', calls: int =
     total = int(calls) + int(warmup)
     k = 0
     t_next = time.perf_counter()
+    gpu = GpuSampler()
+    gpu.__enter__()
     while k < total:
         for f in files:
             rows, _, _ = load_episode(f)
@@ -194,10 +278,13 @@ def latency_bench(residual: str, r0_dir: str, device: str = 'auto', calls: int =
                     break
             if k >= total:
                 break
+    gpu.__exit__()
     out = timing_summary(pol.timings)
     out.update(device=pol.device, device_name=device_name(pol.device), torch=torch.__version__,
                cpu=platform.processor(), warmup=int(warmup), period_s=float(period), residual=residual,
-               model=pol.model, samples=pol.samples, ddim_steps=pol.ddim_steps)
+               model=pol.model, samples=pol.samples, ddim_steps=pol.ddim_steps, label=label, **gpu.summary())
+    if str(pol.device).startswith('cuda'):
+        out['torch_max_alloc_mb'] = float(torch.cuda.max_memory_allocated() / 2**20)
     return out
 
 
@@ -244,12 +331,16 @@ def summary_period(summary: dict) -> str:
 
 
 def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, args_desc: str,
-                 op_offs=(0.0,)) -> tuple[str, dict]:
+                 op_offs=(0.0,), unseen=()) -> tuple[str, dict]:
     runs = os.path.join(X, 'runs')
     r0 = {k: load_json(os.path.join(runs, 'R0', f'replay_{k}.json')) for k in ('test_A', 'test_B')}
     r0_op = load_json(os.path.join(runs, 'R0', 'test_A_op', 'eval_shared.json'))
     summary: dict = {'R0': {'test_A': g_all(r0['test_A']), 'test_B': g_all(r0['test_B']), 'test_A_op': g_all(r0_op)},
                      'runs': {}}
+    u_tags = [unseen_tag(b) for b in unseen]
+    for t in u_tags:
+        summary['R0'][f'test_{t}'] = g_all(load_json(os.path.join(runs, 'R0', f'replay_test_{t}.json')))
+        summary['R0'][f'test_{t}_op'] = g_all(load_json(os.path.join(runs, 'R0', f'test_{t}_op', 'eval_shared.json')))
     base_B = {r['file']: r for r in (r0['test_B'] or {}).get('episodes', [])}
     for m in models:
         for n in sizes:
@@ -261,9 +352,14 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
                 A, B = load_json(os.path.join(d, 'replay_test_A.json')), load_json(os.path.join(d, 'replay_test_B.json'))
                 ops = {op_dir(v): g_all(load_json(os.path.join(d, op_dir(v), 'eval_shared.json'))) for v in op_offs}
                 tl = load_json(os.path.join(d, 'train_log.json')) or {}
-                lat = {t: load_json(os.path.join(d, f'latency_{t}.json')) for t in ('cuda', 'cpu')}
+                lat = {os.path.basename(f)[len('latency_'):-len('.json')]: load_json(f)
+                       for f in glob.glob(os.path.join(d, 'latency_*.json'))}
+                uns = {}
+                for t in u_tags:
+                    uns[f'test_{t}'] = g_all(load_json(os.path.join(d, f'replay_test_{t}.json')))
+                    uns[f'test_{t}_op'] = g_all(load_json(os.path.join(d, f'test_{t}_op', 'eval_shared.json')))
                 summary['runs'][name] = {
-                    'latency': {t: v for t, v in lat.items() if v},
+                    'latency': {t: lat[t] for t in sorted(lat, key=latency_rank) if lat[t]}, **uns,
                     'model': m, 'n': n, 'seed': s, 'test_A': g_all(A), 'test_B': g_all(B),
                     'test_A_op': g_all(load_json(os.path.join(d, 'test_A_op', 'eval_shared.json'))), **ops,
                     'offline': tl.get('offline', {}), 'train_seconds': tl.get('train_seconds'),
@@ -359,6 +455,38 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
                      f'{np.mean(agg(names, "test_B", "res_harm_frac")) * 100:.1f} | {wf:.0f} |')
     L.append('')
 
+    if u_tags:
+        L += ['## 학습에 안 쓴 고정 치우침', '',
+              '학습은 한 값(위 고정 치우침)으로만 했다. 치우침은 관측에 보이지 않으므로 잔차는 학습 때 맞춘 보정을 그대로 낸다고 '
+              '예상한다: R0보다 나빠질 수 있다 (재보정 뒤 잔차를 그대로 둔 경우). 괄호는 같은 치우침 R0 대비 개선율. '
+              '작업자 열은 --op-sizes × --op-seeds 닫힌 루프.', '',
+              '| 치우침 [좌우, 높이, 작업각, 진행각] | 모델 | 학습 수 | 좌우 | 높이 | 작업각 | 진행각 | 해로움 % | '
+              '작업자: 높이 | 작업자: 작업각 | 쥔 시간 % | 초기화/에피소드 |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+        for b, t in zip(unseen, u_tags):
+            U0, U0op = summary['R0'][f'test_{t}'], summary['R0'][f'test_{t}_op']
+
+            def op_cells(g: dict) -> str:
+                if not g:
+                    return '- | - | - | -'
+                return (f'{g.get("height", float("nan")):.3f} | {g.get("work", float("nan")):.3f} | '
+                        f'{g.get("clutch_frac", 0) * 100:.1f} | {g.get("n_reset", 0):.1f}')
+            if U0:
+                L.append(f'| {b} | R0 없음 | - | {err_cells(U0, U0)} | - | {op_cells(U0op)} |')
+            for m in models:
+                for n in judge_sizes:
+                    names = [run_name(m, n, s) for s in seeds if run_name(m, n, s) in summary['runs']]
+                    names = [k for k in names if summary['runs'][k].get(f'test_{t}')]
+                    if not names:
+                        continue
+                    g = {a: float(np.mean(agg(names, f'test_{t}', a))) for a in AXES}
+                    ha = np.mean(agg(names, f'test_{t}', 'res_harm_frac')) * 100
+                    opn = [k for k in names if summary['runs'][k].get(f'test_{t}_op')]
+                    gop = ({a: float(np.mean(agg(opn, f'test_{t}_op', a)))
+                            for a in ('height', 'work', 'clutch_frac', 'n_reset')} if opn else {})
+                    L.append(f'| {b} | {R_NAME[m]} | {n} | {err_cells(g, U0)} | {ha:.1f} | {op_cells(gop)} |')
+        L.append('')
+
     L += ['## 오프라인 (검증 기록, 실행기로 에피소드째, 정답 = 작업자가 실제로 더한 보정)', '',
           '| 모델 | 학습 수 | 좌우 RMSE | 높이 RMSE | 작업각 RMSE | 진행각 RMSE | 헛보정 % | 게이트 정확도 % | 학습 s |',
           '| --- | --- | --- | --- | --- | --- | --- | --- | --- |']
@@ -377,10 +505,13 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
 
     def judge_p99(names: list[str]) -> tuple[float, str]:
         """제어 장치 p99 (latency 단계, GPU 우선). 없으면 eval의 CPU 1스레드 p99 최댓값."""
-        for t in ('cuda', 'cpu'):
+        keys = sorted({t for k in names for t in summary['runs'][k]['latency']}, key=latency_rank)
+        for t in keys:
             v = [summary['runs'][k]['latency'][t] for k in names if t in summary['runs'][k]['latency']]
             if v:
-                return float(max(x['p99_ms'] for x in v)), v[0].get('device_name') or t
+                dev = v[0].get('device_name') or t
+                lab = v[0].get('label')
+                return float(max(x['p99_ms'] for x in v)), f'{dev}, {lab}' if lab else dev
         return float(np.max(agg(names, 'test_A', 'res_p99_ms'))), 'CPU 1스레드 (eval)'
 
     lat_rows = []
@@ -388,15 +519,21 @@ def build_report(X: str, models, sizes, seeds, op_sizes, op_seeds, judge_sizes, 
         for n in judge_sizes:
             for k in [run_name(m, n, s) for s in seeds if run_name(m, n, s) in summary['runs']]:
                 for t, v in summary['runs'][k]['latency'].items():
-                    lat_rows.append(f'| {R_NAME[m]} | {n} | {v.get("device_name", t)} | {v.get("n", 0)} | '
-                                    f'{v.get("p50_ms", float("nan")):.1f} | {v.get("p99_ms", float("nan")):.1f} | '
-                                    f'{v.get("max_ms", float("nan")):.1f} |')
+                    mem = (f'{v["gpu_mem_used_mb_max"] / 1024:.1f} / {v["gpu_mem_total_mb"] / 1024:.0f}'
+                           if 'gpu_mem_used_mb_max' in v else '-')
+                    util = f'{v["gpu_util_pct_max"]:.0f}' if 'gpu_util_pct_max' in v else '-'
+                    lat_rows.append(f'| {R_NAME[m]} | {n} | {v.get("device_name", t)} | {v.get("label") or "-"} | '
+                                    f'{v.get("n", 0)} | {v.get("p50_ms", float("nan")):.1f} | '
+                                    f'{v.get("p99_ms", float("nan")):.1f} | {v.get("max_ms", float("nan")):.1f} | '
+                                    f'{mem} | {util} |')
     if lat_rows:
         L += ['## 제어 장치 추론 시간', '',
               f'잔차 모델을 제어 장치에 올리고 R0 시험 A 관측을 {summary_period(summary)} 주기로 넣어 잰 한 번 부르는 시간 '
-              '(입력 복사·결과 동기화 포함, 첫 호출 준비 시간 제외). Diffusion은 4주기마다 한 번 샘플을 뽑으므로 p99가 그 시간.', '',
-              '| 모델 | 학습 수 | 장치 | 호출 수 | p50 ms | p99 ms | 최대 ms |',
-              '| --- | --- | --- | --- | --- | --- | --- |', *lat_rows, '']
+              '(입력 복사·결과 동기화 포함, 첫 호출 준비 시간 제외). Diffusion은 4주기마다 한 번 샘플을 뽑으므로 p99가 그 시간. '
+              '이름표 isaac = Isaac 렌더를 켠 채 같은 PC에서 잰 값 (채택 판단에 먼저 씀). GPU 메모리·사용률은 재는 동안 '
+              'nvidia-smi 최댓값 (PC 전체).', '',
+              '| 모델 | 학습 수 | 장치 | 이름표 | 호출 수 | p50 ms | p99 ms | 최대 ms | GPU 메모리 GB | GPU 사용률 % |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |', *lat_rows, '']
 
     verdict = {}
     L += ['## 채택 판단 (R1 MLP 대비)', '',
@@ -444,7 +581,7 @@ def main(argv=None):
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--stage', default='all', help='data,train,eval,latency,report 중 쉼표로 (기본 all)')
+    ap.add_argument('--stage', default='all', help='data,train,eval,latency,unseen,report 중 쉼표로 (기본 all)')
     ap.add_argument('--policy', help='기본 정책 (기본 <실험>/runs/base-v1/policy.pt)')
     ap.add_argument('--base-tag', default='base-v1', help="고정 기본 정책 이름 (''이면 확인 안 함)")
     ap.add_argument('--scenarios', help='시나리오 폴더 (기본 <실험>/batch)')
@@ -463,6 +600,9 @@ def main(argv=None):
                     help='작업자 닫힌 루프에서 초기화 버튼 뒤 잔차를 끄는 시간 [s], 쉼표로 여럿 (기본 0 = 사람 몫만 지움, '
                          '0,3이면 예전 규칙도)')
     ap.add_argument('--judge-sizes', default='50,100')
+    ap.add_argument('--unseen-bias', default=UNSEEN_BIAS,
+                    help='unseen 단계: 학습에 안 쓴 고정 치우침 묶음, 세미콜론으로 여럿 [mm, mm, deg, deg] (빈 값이면 안 함)')
+    ap.add_argument('--unseen-op', type=int, default=1, help='unseen 단계에서 가상 작업자 닫힌 루프도 돌림 (0이면 작업자 없음만)')
     ap.add_argument('--jobs', type=int, default=8, help='에피소드 병렬 프로세스 수')
     ap.add_argument('--train-jobs', type=int, default=1, help='동시에 학습할 모델 수 (GPU면 1)')
     ap.add_argument('--device', default='auto')
@@ -470,6 +610,8 @@ def main(argv=None):
     ap.add_argument('--latency-calls', type=int, default=600, help='잴 호출 수 (기본 600 = 10 Hz로 1분)')
     ap.add_argument('--latency-warmup', type=int, default=20)
     ap.add_argument('--latency-period', type=float, default=0.1, help='호출 주기 [s] (0이면 연달아)')
+    ap.add_argument('--latency-label', default='',
+                    help='추론 시간 결과 이름표 (Isaac 렌더를 켠 채 잴 때 isaac → latency_cuda_isaac.json, 판단에 먼저 씀)')
     ap.add_argument('--steps-scale', type=float, default=1.0, help='학습 단계 배율 (시험용으로 줄일 때)')
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
@@ -478,7 +620,9 @@ def main(argv=None):
     X = str(paths.exp_dir(args.exp))
     policy = args.policy or os.path.join(X, 'runs', 'base-v1', 'policy.pt')
     scen = args.scenarios or os.path.join(X, 'batch')
-    stages = {'data', 'train', 'eval', 'latency', 'report'} if args.stage == 'all' else set(args.stage.split(','))
+    stages = ({'data', 'train', 'eval', 'latency', 'unseen', 'report'} if args.stage == 'all'
+              else set(args.stage.split(',')))
+    unseen = unseen_list(args.unseen_bias)
     models = [m for m in args.models.split(',') if m]
     sizes, seeds = ints(args.sizes), ints(args.seeds)
     op_sizes, op_seeds, judge = ints(args.op_sizes), ints(args.op_seeds), ints(args.judge_sizes)
@@ -585,22 +729,64 @@ def main(argv=None):
             for m in models:
                 d = os.path.join(runs, run_name(m, n, seeds[0]))
                 rp = os.path.join(d, 'residual.pt')
-                p = os.path.join(d, f'latency_{latency_tag(dev)}.json')
+                p = os.path.join(d, f'latency_{latency_tag(dev, args.latency_label)}.json')
                 if not os.path.isfile(rp) or (os.path.isfile(p) and os.path.getmtime(p) > os.path.getmtime(rp)):
                     continue
-                res = latency_bench(rp, r0a, dev, args.latency_calls, args.latency_warmup, args.latency_period)
+                res = latency_bench(rp, r0a, dev, args.latency_calls, args.latency_warmup, args.latency_period,
+                                    args.latency_label)
                 with open(p, 'w', encoding='utf-8') as f:
                     json.dump(res, f, ensure_ascii=False, indent=1)
+                mem = (f', GPU 메모리 최대 {res["gpu_mem_used_mb_max"] / 1024:.1f} GB'
+                       if 'gpu_mem_used_mb_max' in res else '')
                 print(f'  {run_name(m, n, seeds[0])} 추론 ({res["device_name"]}): p50 {res["p50_ms"]:.1f} ms, '
-                      f'p99 {res["p99_ms"]:.1f} ms', flush=True)
+                      f'p99 {res["p99_ms"]:.1f} ms{mem}', flush=True)
         print(f'latency 끝 ({time.time() - t0:.0f} s)', flush=True)
+
+    if 'unseen' in stages and unseen:
+        def kin_bias(b):
+            c = list(kin)
+            c[c.index('--cam-bias') + 1] = b
+            return c
+        for b in unseen:
+            t = unseen_tag(b)
+            sets = [(f'test_{t}', ['--operator', 'none'])]
+            if args.unseen_op:
+                sets.append((f'test_{t}_op', ['--operator', args.operator]))
+            for name, extra in sets:
+                sh(kin_bias(b) + ['--split', 'test', '--pick', str(args.test_pick), *extra,
+                                  '--out', os.path.join(runs, 'R0', name)], os.path.join(logs, 'unseen.log'))
+            p = os.path.join(runs, 'R0', f'replay_test_{t}.json')
+            if not os.path.isfile(p):
+                with open(p, 'w', encoding='utf-8') as f:
+                    json.dump(replay_eval(os.path.join(runs, 'R0', f'test_{t}'), None, args.jobs), f,
+                              ensure_ascii=False, indent=1)
+            for n in sizes:
+                for m in models:
+                    for s in seeds:
+                        d = os.path.join(runs, run_name(m, n, s))
+                        rp = os.path.join(d, 'residual.pt')
+                        if not os.path.isfile(rp):
+                            continue
+                        p = os.path.join(d, f'replay_test_{t}.json')
+                        if not (os.path.isfile(p) and os.path.getmtime(p) > os.path.getmtime(rp)):
+                            res = replay_eval(os.path.join(runs, 'R0', f'test_{t}'), rp, args.jobs)
+                            with open(p, 'w', encoding='utf-8') as f:
+                                json.dump(res, f, ensure_ascii=False, indent=1)
+                            g = res['groups'].get('all', {})
+                            print(f'  {run_name(m, n, s)} {t}: 높이 {g.get("height", float("nan")):.3f} mm, '
+                                  f'작업각 {g.get("work", float("nan")):.3f}°', flush=True)
+                        if args.unseen_op and n in op_sizes and s in op_seeds:
+                            sh(kin_bias(b) + ['--split', 'test', '--pick', str(args.test_pick), '--operator', args.operator,
+                                              '--residual', rp, '--out', os.path.join(d, f'test_{t}_op')],
+                               os.path.join(logs, 'unseen.log'))
+        print(f'unseen 끝 ({time.time() - t0:.0f} s)', flush=True)
 
     if 'report' in stages:
         desc = (f'기본 정책 {args.base_tag}, 고정 치우침 {args.cam_bias} [mm, mm, deg, deg], 작업자 {args.operator}, '
                 f'학습 기록 시편군마다 {args.train_pick}개(합 {4 * int(args.train_pick)}개) 중 앞 N개, '
                 f'시험 시편군마다 {args.test_pick}개, '
                 f'시험 B 에피소드별 치우침 ±{args.random_bias}.')
-        text, summary = build_report(X, models, sizes, seeds, op_sizes, op_seeds, judge, desc, op_offs)
+        text, summary = build_report(X, models, sizes, seeds, op_sizes, op_seeds, judge, desc, op_offs, unseen)
         with open(os.path.join(X, 'report.md'), 'w', encoding='utf-8') as f:
             f.write(text)
         with open(os.path.join(X, 'residual_summary.json'), 'w', encoding='utf-8') as f:
@@ -609,7 +795,8 @@ def main(argv=None):
         print(f'보고서: {os.path.join(X, "report.md")}')
     paths.record_stage(args.exp, f'residual_experiment:{args.stage}', models=models, sizes=sizes, seeds=seeds,
                        op_sizes=op_sizes, op_seeds=op_seeds, cam_bias=args.cam_bias, random_bias=args.random_bias,
-                       operator=args.operator, train_pick=args.train_pick, test_pick=args.test_pick)
+                       operator=args.operator, train_pick=args.train_pick, test_pick=args.test_pick,
+                       unseen_bias=unseen, latency_label=args.latency_label)
     return 0
 
 
