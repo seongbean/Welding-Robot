@@ -96,6 +96,18 @@ def unseen_list(spec: str) -> list[str]:
     return out
 
 
+def unseen_found(runs: str) -> list[str]:
+    """이미 돈 unseen 묶음(runs/R0/replay_test_U_*.json)의 치우침 값. 보고서가 --unseen-bias와 상관없이 표를 싣게."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(runs, 'R0', 'replay_test_U_*.json'))):
+        tag = os.path.basename(f)[len('replay_test_U_'):-len('.json')]
+        try:
+            out.append(','.join(f'{float(v):g}' for v in tag.split('_')))
+        except ValueError:
+            continue
+    return out
+
+
 def op_dir(off: float) -> str:
     """작업자 닫힌 루프 폴더: 초기화 뒤 잔차 끄는 시간이 기본(0 = 사람 몫만 지움)이면 test_A_op, 아니면 test_A_op_off<초>."""
     return 'test_A_op' if off == 0.0 else f'test_A_op_off{off:g}'
@@ -787,7 +799,8 @@ def main(argv=None):
                 f'학습 기록 시편군마다 {args.train_pick}개(합 {4 * int(args.train_pick)}개) 중 앞 N개, '
                 f'시험 시편군마다 {args.test_pick}개, '
                 f'시험 B 에피소드별 치우침 ±{args.random_bias}.')
-        text, summary = build_report(X, models, sizes, seeds, op_sizes, op_seeds, judge, desc, op_offs, unseen)
+        rep_unseen = unseen + [b for b in unseen_found(runs) if b not in unseen]
+        text, summary = build_report(X, models, sizes, seeds, op_sizes, op_seeds, judge, desc, op_offs, rep_unseen)
         with open(os.path.join(X, 'report.md'), 'w', encoding='utf-8') as f:
             f.write(text)
         with open(os.path.join(X, 'residual_summary.json'), 'w', encoding='utf-8') as f:
