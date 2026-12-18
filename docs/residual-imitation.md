@@ -1,6 +1,6 @@
 # 잔차 모방학습 정책 설계
 
-기본 보정 정책 base-v1(공용 MLP)은 그대로 고정하고, 공유 제어 개입 데이터로 배우는 잔차 모델만 행동 묶음(chunk)을 내는 모방학습 모델로 바꾸는 설계입니다. 주 후보는 ACT 잔차입니다(2026-12-18, 처음에는 Diffusion). 첫 잔차 실험 [20261217-residual-cam](experiments/20261217-residual-cam.md)에서 Diffusion 잔차, "묶음을 내는 MLP", MLP 잔차 기준선과 같은 데이터로 견줘 채택 기준을 넘은 것이 ACT뿐이었습니다. Isaac 렌더를 켠 추론 시간, Isaac 닫힌 루프를 확인하기 전까지 [아키텍처](architecture.md)의 잔차 모델은 MLP 기준선이고, 이 문서는 바꿀 때의 설계입니다. 결정과 대안은 [설계 결정 "잔차 모델 형태"](design-decisions.md#잔차-모델-형태-act-잔차-isaac-확인-후-확정)에 있습니다.
+기본 보정 정책 base-v1(공용 MLP)은 그대로 고정하고, 공유 제어 개입 데이터로 배우는 잔차 모델만 행동 묶음(chunk)을 내는 모방학습 모델로 바꾸는 설계입니다. 주 후보는 ACT 잔차입니다(2026-12-18, 처음에는 Diffusion). 첫 잔차 실험 [20261217-residual-cam](experiments/20261217-residual-cam.md)에서 Diffusion 잔차, "묶음을 내는 MLP", MLP 잔차 기준선과 같은 데이터로 견줘 채택 기준을 넘은 것이 ACT뿐이었습니다. Isaac 렌더를 켠 PC에서 잰 ACT 추론 p99는 10.8~11.3 ms로 기준(20 ms) 안이었습니다. Isaac 닫힌 루프와 사람 세션을 확인하기 전까지 [아키텍처](architecture.md)의 잔차 모델은 MLP 기준선이고, 이 문서는 바꿀 때의 설계입니다. 결정과 대안은 [설계 결정 "잔차 모델 형태"](design-decisions.md#잔차-모델-형태-act-잔차-isaac-확인-후-확정)에 있습니다.
 
 이 문서는 Claude 문서 [잔차 모방학습 정책 설계](https://claude.ai/artifact/JvKBnmrhfBSDSiYxJNhQTp)의 저장소 사본입니다 (자동 동기화 없음).
 

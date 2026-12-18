@@ -154,6 +154,8 @@ def test_train_and_experiment_pipeline(tmp_path, monkeypatch):
     assert lat_i['label'] == 'isaac' and lat_i['n'] == 8
     summary = json.loads((X / 'residual_summary.json').read_text(encoding='utf-8'))
     assert list(summary['runs']['diffusion_n2_s0']['latency'])[0] == 'cpu_isaac'
+    assert summary['runs']['diffusion_n2_s0'].get(f'test_{tag}')     # --unseen-bias ''여도 이미 돈 묶음은 보고서에 실림
+    assert '학습에 안 쓴 고정 치우침' in (X / 'report.md').read_text(encoding='utf-8')
     _, scn, meta = load_episode(str(next((X / 'runs' / 'R0' / 'test_B').glob('*.npz'))))
     assert not np.allclose(meta['cam_bias'], [0, 0.5e-3, np.radians(1.0), 0])     # 에피소드별 치우침이 더해짐
     # 이미 있는 결과는 건너뜀
