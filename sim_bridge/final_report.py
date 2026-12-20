@@ -286,7 +286,10 @@ def shared_rows(folder: str) -> list[dict]:
 
 def agg_shared(rows: list[dict], names: set[str] | None = None) -> dict:
     ok = [r for r in rows if not r['failed'] and (names is None or r['name'] in names)]
-    out = {'n': len(ok), 'n_failed': sum(r['failed'] for r in rows if names is None or r['name'] in names)}
+    done = {r['name'] for r in ok}
+    # 못 끝냄 = 끝난 기록이 하나도 없는 시나리오 (멈췄다 같은 명령으로 다시 돌아 끝난 것은 세지 않음)
+    out = {'n': len(ok), 'n_failed': len({r['name'] for r in rows if r['failed'] and r['name'] not in done
+                                          and (names is None or r['name'] in names)})}
     if not ok:
         return out
     out['meas'] = summarize(ok)

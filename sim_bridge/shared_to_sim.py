@@ -38,7 +38,7 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   개입한다 (none = 개입 없음, 기본 정책 + 잔차만). 리더·키보드 시작 트리거 없이 바로 시작하고, 묶음 실행이 멈추면 같은
   명령으로 이어진다 (끝난 시나리오는 건너뜀, --overwrite). 작업자 난수는 learning/shared_kinematic.py와 같은 규칙
   (시나리오 이름 + --seed)이라 같은 시나리오의 운동학 실행과 같은 작업자다. 기본 출력은 <실험>/runs/<--run>/shared_<성격>.
-  q = 지금 에피소드 멈춤. Isaac 잔차 폐루프 검증용 (docs/final-validation.md 5단계).
+  키보드는 읽지 않는다 (멈춤은 Ctrl+C, 같은 명령으로 이어 돎). Isaac 잔차 폐루프 검증용 (docs/final-validation.md 5단계).
 - --cam-bias 좌우,높이,작업각,진행각 [mm, mm, deg, deg]: 손목 카메라 외부 보정 오차를 모든 시나리오에 같게 넣는다
   (shared_kinematic.py와 같음, 계산 단면과 렌더 단면 모두). --pick N: 시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic과 같은 순서).
 """
@@ -121,6 +121,19 @@ class Keys:
     def clear(self) -> None:
         with self.lock:
             self.pending.clear()
+
+
+class NoKeys:
+    """키를 읽지 않는 자리 (--operator 묶음)."""
+
+    def take(self, ch: str) -> bool:
+        return False
+
+    def clear(self) -> None:
+        pass
+
+    def push(self, ch: str) -> None:
+        pass
 
 
 class Leader:
@@ -374,7 +387,8 @@ def main(argv=None):
           + (f', 잔차 장치: {residual.device}' if residual else ''))
     stepper = build_stepper(args.follower_config, args.follower_urdf)
     link = SimLink(args.listen, args.send, stepper.kin.nq)
-    keys = Keys()
+    # 가상 작업자 묶음은 키보드를 읽지 않는다: 붙여 넣은 다음 명령 글자(q 등)를 키로 먹어 에피소드를 멈추고 명령을 지웠다 (Ctrl+C로 멈춤)
+    keys = NoKeys() if virtual else Keys()
     leader = None if virtual else build_leader(args)
     clutch = None if virtual else Clutch(args.clutch, keys, args.grip_on, args.grip_off)
     home = np.array([float(x) for x in args.home_q.split(',')])
