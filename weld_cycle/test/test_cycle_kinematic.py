@@ -122,3 +122,48 @@ def test_cli(tmp_path, scn):
     d = np.load(out / 'a.npz')
     meta = json.loads(str(d['meta_json']))
     assert meta['runner'] == 'kinematic_cycle' and meta['cycle']['result'] == 'done'
+
+
+class FrameSensor:
+    """렌더 센서 흉내 (PolicyDriver sensor): every 주기마다 한 장, stop_s 진행도부터는 장이 끊김. 단면은 계산 단면."""
+
+    def __init__(self, model, every=10, stop_s=None):
+        self.m, self.every, self.stop_s, self.n, self.s = model, every, stop_s, 0, 0.0
+        self.rng = np.random.default_rng(0)
+        self.look = model.scn['sensors']['laser_lookahead'] / model.L
+
+    def capture(self, t, T_tool, s):
+        self.n += 1
+        self.s = s
+
+    def pop(self):
+        if self.n % self.every or (self.stop_s is not None and self.s >= self.stop_s):
+            return []
+        return [(self.s + self.look, self.m.laser(self.s, self.s, self.rng))]
+
+
+@pytest.mark.parametrize('stop_s, pauses', [(None, []), (0.2, ['seam_lost'])])
+def test_render_frames_between_cycles_are_not_seam_lost(scn, stop_s, pauses):
+    """렌더 센서는 장 사이 주기의 단면이 NaN이다. 그 주기는 단면 분실로 세지 않고(장 0.1 s 간격, seam_lost 0.5 s보다 짧지 않게
+    0.1 s로 둠), 장이 아예 끊기면 section_stale_s 뒤부터 분실로 쳐서 일시정지한다."""
+    from weld_cycle.driver import AutoInputs, CycleDriver
+    model = PartErrorModel(scn)
+    ex = ScriptedExpert(model, default_home_pose(), np.random.default_rng(0), weld_only=True)
+    weld = PolicyDriver(load_policy('rule'), model, ex, sensor=FrameSensor(model, every=10, stop_s=stop_s))
+    drv = CycleDriver(model, weld, inputs=AutoInputs(None))
+    T_meas = drv.T_park.copy()
+    rows = []
+    while not drv.done:
+        r = drv.step(0.01, T_meas)
+        T_meas = r['T_target']
+        rows.append((r['phase'], r['extra']['section_valid'], r['s'], r['t']))
+    got = [x['reason'] for x in drv.summary()['transitions'] if x['dst'] == 'paused']
+    assert got == pauses
+    if stop_s is None:
+        assert drv.result == 'done'
+        v = [v for ph, v, s, t in rows if ph == 'weld' and s * model.L + model.scn['sensors']['laser_lookahead'] < model.L]
+        assert len(v) > 100 and np.mean(v) > 0.9     # 장 사이 주기(10주기 중 9)는 유효 유지. 남은 것은 시나리오 단면 결측
+    else:
+        t_stop = [t for ph, v, s, t in rows if ph == 'weld' and s >= stop_s][0]
+        t_pause = [t for ph, v, s, t in rows if ph == 'paused'][0]
+        assert t_pause - t_stop == pytest.approx(0.3 + 0.5, abs=0.12)    # section_stale_s + seam_lost_s

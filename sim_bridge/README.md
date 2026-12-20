@@ -148,7 +148,7 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
 `--auto-start`를 더하면 s를 기다리지 않고 에피소드마다 바로 시작하고, 일시정지 뒤 `--resume-after`초(기본 1)에 자동 재개한다.
 `--mock`과 같이 쓰고 클러치(c)를 누르지 않으면 사람 보정이 0이라 기본 정책 + 잔차만으로 여러 에피소드를 사람 없이 돈다.
 렌더 센서는 `--depth-period`마다 장이 오므로, 상태기계의 단면 분실(`seam_lost_s`)은 이음매 안을 본 새 장이 들어온 주기로만 판정한다
-(장 사이 주기는 직전 판정 유지, 기록 `section_valid`도 같음).
+(장 사이 주기는 직전 판정 유지, 기록 `section_valid`도 같음). 새 장이 `section_stale_s`(0.3 s) 동안 없으면 단면 없음으로 친다.
 
 ## 확인 안 된 것
 

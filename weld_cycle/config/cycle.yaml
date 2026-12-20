@@ -11,6 +11,7 @@ cycle:
   track_err_mm: 3.0          # 용접 중 추종 오차 (실측 토치 − 직전 목표 위치)가
   track_err_s: 0.3           #   이 시간 동안 넘으면 일시정지
   seam_lost_s: 0.5           # 손목 단면이 연속으로 없으면 일시정지 (5 mm/s면 2.5 mm)
+  section_stale_s: 0.3       # 렌더 센서: 이음매 안을 본 새 장이 이만큼 없으면 단면 없음으로 침 (장 주기 0.1 s의 3배)
   arc_lost_s: 0.2            # 용접 중 전류가 끊긴 채 이어지면 일시정지
   retract_timeout_s: 60.0
 

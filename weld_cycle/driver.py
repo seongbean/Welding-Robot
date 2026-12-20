@@ -155,6 +155,7 @@ class CycleDriver:
         self.prescan_done = False
         self.ik_ok = True
         self.section_valid = True
+        self.t_fresh = 0.0                # 마지막으로 새 단면 장을 받은 사이클 시각 (용접 시작·재개 때 다시 잼)
         self.weld_done = False
         self.weld_timeout = False
         self.t = 0.0
@@ -292,10 +293,15 @@ class CycleDriver:
             self._enter(sm.phase, prev, T_meas)
 
         if sm.phase == 'weld':
+            if prev != 'weld':
+                self.t_fresh = self.t          # 장 끊김 시간은 용접 시작·재개부터 잰다
             r = dict(self.weld.step(dt, T_meas))
             self.last_weld_r = r
             if getattr(self.weld, 'section_fresh', True):   # 렌더 센서: 장 사이 주기(단면 NaN)는 직전 판정 유지
                 self.section_valid = bool(np.isfinite(r['laser'][0]))
+                self.t_fresh = self.t
+            elif self.t - self.t_fresh > self.cfg.section_stale_s:   # 장이 끊김 (렌더 멈춤 등) = 단면 없음
+                self.section_valid = False
             self.weld_done = bool(r['done']) or float(self.weld.s) >= 1.0
             self.weld_timeout = bool(getattr(self.weld, 'done', False)) and not self.weld_done
             T = r['T_target']
