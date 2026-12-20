@@ -38,9 +38,10 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   개입한다 (none = 개입 없음, 기본 정책 + 잔차만). 리더·키보드 시작 트리거 없이 바로 시작하고, 묶음 실행이 멈추면 같은
   명령으로 이어진다 (끝난 시나리오는 건너뜀, --overwrite). 작업자 난수는 learning/shared_kinematic.py와 같은 규칙
   (시나리오 이름 + --seed)이라 같은 시나리오의 운동학 실행과 같은 작업자다. 기본 출력은 <실험>/runs/<--run>/shared_<성격>.
-  q = 지금 에피소드 멈춤. Isaac 잔차 폐루프 검증용 (docs/final-validation.md 5단계).
+  키보드는 읽지 않는다 (멈춤은 Ctrl+C, 같은 명령으로 이어 돎). Isaac 잔차 폐루프 검증용 (docs/final-validation.md 5단계).
   --full-cycle과 같이 쓰면 통합 실행이 된다: 시작 트리거는 자동, 일시정지 뒤 --resume-after초(기본 1)에 자동 재개,
-  가상 작업자는 용접 단계에서만 개입한다 (q = 작업 중지, x = 비상정지는 키보드로 그대로). 기본 출력은 shared_cycle_<성격>.
+  가상 작업자는 용접 단계에서만 개입한다. 상태기계 입력도 자동뿐이다 (여러 줄을 붙여 넣으면 남은 글자가 키로 들어가 q·x가
+  눌리던 문제를 피함). 기본 출력은 shared_cycle_<성격>.
 - --cam-bias 좌우,높이,작업각,진행각 [mm, mm, deg, deg]: 손목 카메라 외부 보정 오차를 모든 시나리오에 같게 넣는다
   (shared_kinematic.py와 같음, 계산 단면과 렌더 단면 모두). --pick N: 시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic과 같은 순서).
 """
@@ -180,20 +181,6 @@ class Clutch:
         return self.state
 
 
-class AutoKeyInputs(KeyInputs):
-    """--operator --full-cycle: 첫 주기에 시작 트리거를 넣고, 일시정지 뒤 resume_after초가 지나면 재개 트리거
-    (음수면 사람 s만). 작업 중지 q, 비상정지 x, s는 키보드로 그대로."""
-
-    def __init__(self, keys, resume_after: float = 1.0, log=print):
-        super().__init__(keys, log)
-        self.auto = AutoInputs(None if resume_after < 0 else resume_after)
-
-    def __call__(self, ctx: dict) -> dict:
-        dev = super().__call__(ctx)
-        dev['trigger'] = bool(dev['trigger'] or self.auto(ctx)['trigger'])
-        return dev
-
-
 def build_leader(args):
     from weld_teleop.kinematics import ChainKinematics, se3_from_xyz_rpy
     from weld_teleop.leader_drivers import FeetechDriver, MockDriver
@@ -316,7 +303,7 @@ def main(argv=None):
     ap.add_argument('--pick', type=int, help='시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic --pick과 같은 순서)')
     ap.add_argument('--overwrite', action='store_true', help='--operator 묶음에서 이미 끝난 시나리오도 다시 돈다')
     ap.add_argument('--resume-after', type=float, default=1.0,
-                    help='--operator --full-cycle: 일시정지 뒤 자동 재개까지 [s] (음수면 자동 재개 안 함, s로 재개)')
+                    help='--operator --full-cycle: 일시정지 뒤 자동 재개까지 [s] (음수면 자동 재개 안 함, 일시정지로 끝남)')
     from seam_path import runtime as seam_runtime
     seam_runtime.add_args(ap, isaac=True)
     from sim_errors import wrist_sensing
@@ -456,7 +443,8 @@ def main(argv=None):
                             policy, m2, e2, human, op if virtual else human_input, residual=residual, sensor_seed=seed,
                             residual_off_s=args.residual_off, sensor=wrist,
                             residual_enabled=residual_enabled if residual is not None and not virtual else None),
-                        inputs=AutoKeyInputs(keys, args.resume_after) if virtual else KeyInputs(keys),
+                        inputs=(AutoInputs(None if args.resume_after < 0 else args.resume_after) if virtual
+                                else KeyInputs(keys)),
                         faults=FaultPlan.from_specs(args.inject))
                     return cyc['drv']
                 start = None

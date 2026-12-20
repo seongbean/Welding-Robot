@@ -146,7 +146,7 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
 **통합 실행:** `shared_to_sim.py --full-cycle`에 잔차(`--residual`), 렌더 손목 센서(`--sensor render`, receiver `--wrist-live`),
 고정 카메라 경로(`--seam-path capture`)를 같이 줄 수 있다 (가짜 receiver 시험 `sim_bridge/test/test_integrated_link.py`).
 `--operator`(가상 작업자, `none`이면 개입 없음)를 같이 주면 시작 트리거가 자동이고 일시정지 뒤 `--resume-after`초(기본 1)에 자동 재개해
-여러 에피소드를 사람 없이 돈다 (가상 작업자는 용접 단계에서만 개입, 출력 `shared_cycle_<성격>`). 사람 세션은 `--port COM3`(또는 `--mock`)으로 s를 눌러 시작한다.
+여러 에피소드를 사람 없이 돈다 (가상 작업자는 용접 단계에서만 개입, 키보드는 읽지 않음, 출력 `shared_cycle_<성격>`). 사람 세션은 `--port COM3`(또는 `--mock`)으로 s를 눌러 시작한다.
 렌더 센서는 `--depth-period`마다 장이 오므로, 상태기계의 단면 분실(`seam_lost_s`)은 이음매 안을 본 새 장이 들어온 주기로만 판정한다
 (장 사이 주기는 직전 판정 유지, 기록 `section_valid`도 같음). 새 장이 `section_stale_s`(0.3 s) 동안 없으면 단면 없음으로 친다.
 
