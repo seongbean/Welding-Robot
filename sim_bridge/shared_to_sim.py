@@ -13,6 +13,8 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
         --scenarios %K%\\episodes --per-family 1 --port COM3 --exp 20261201-shared ^
         --follower-urdf C:\\workspace\\indy-ros2-jazzy\\indy_description\\urdf_files\\opti3.urdf
   리더 없이 시험: --port 대신 --mock (사인파 리더, 클러치는 키보드 c).
+  리더를 다른 PC(노트북)에 꽂기: --port 대신 --leader-udp 0.0.0.0:9880, 노트북에서 sim_bridge/leader_remote.py
+  (키도 노트북 창에서 누름, docs/remote-leader.md).
 
 조작 (이 터미널에 포커스. Windows는 키 하나씩, 다른 OS는 키 + Enter)
   s = 시작 트리거 (로봇을 시작 자세에 놓은 뒤 누르면 용접 시작)   n = 이 시나리오 건너뜀
@@ -189,6 +191,11 @@ def build_leader(args):
     aux_id = int(st['aux_servo_id'])
     if args.mock:
         driver = MockDriver(len(st['joint_names']), amplitude=args.mock_amp, has_aux=aux_id >= 0)
+    elif args.leader_udp:
+        from leader_remote import NetDriver
+        driver = NetDriver(args.leader_udp, len(st['joint_names']), log=lambda m: print(m, flush=True))
+        print(f'원격 리더 기다리는 중: UDP {driver.bound[0]}:{driver.bound[1]} '
+              f'(노트북에서 python sim_bridge\\leader_remote.py --port COMx --to <이 PC IP>:{driver.bound[1]})')
     else:
         driver = FeetechDriver(args.port, int(st['baudrate']), list(st['servo_ids']), list(st['offsets']),
                                list(st['signs']), aux_id=aux_id if aux_id >= 0 else None,
@@ -219,7 +226,8 @@ def summarize_interventions(out: str) -> dict:
 
 
 def leader_name(args) -> str:
-    return f'virtual:{args.operator}' if args.operator is not None else 'mock' if args.mock else args.port
+    return (f'virtual:{args.operator}' if args.operator is not None else 'mock' if args.mock
+            else f'udp:{args.leader_udp}' if args.leader_udp else args.port)
 
 
 def op_seed(name: str, seed: int) -> int:
@@ -262,6 +270,9 @@ def main(argv=None):
     ap.add_argument('--port', help='리더 시리얼 포트 (예: COM3)')
     ap.add_argument('--mock', action='store_true', help='리더 없이 사인파 입력')
     ap.add_argument('--mock-amp', type=float, default=0.05)
+    ap.add_argument('--leader-udp', metavar='주소:포트',
+                    help='리더를 다른 PC에서 받음 (예: 0.0.0.0:9880). 그 PC에서 sim_bridge/leader_remote.py로 보내고, '
+                         '키도 그 창에서 누른다 (docs/remote-leader.md)')
     ap.add_argument('--leader-urdf', default=os.path.join(PKG, 'urdf', 'so102.urdf'))
     ap.add_argument('--leader-config', default=os.path.join(PKG, 'config', 'leader_so101_7axis.yaml'))
     ap.add_argument('--clutch', choices=('grip', 'key'), default='grip',
@@ -318,8 +329,8 @@ def main(argv=None):
             except ValueError as e:
                 ap.error(str(e))
         args.clutch = 'virtual'
-    elif not args.mock and not args.port:
-        ap.error('--port 또는 --mock 중 하나가 필요합니다 (사람 없이 돌리려면 --operator)')
+    elif sum(map(bool, (args.mock, args.port, args.leader_udp))) != 1:
+        ap.error('--port, --leader-udp, --mock 중 하나가 필요합니다 (사람 없이 돌리려면 --operator)')
     if not args.scenarios:
         ap.error('--scenarios가 필요합니다')
     if args.mock:
@@ -378,6 +389,12 @@ def main(argv=None):
     leader = None if virtual else build_leader(args)
     clutch = None if virtual else Clutch(args.clutch, keys, args.grip_on, args.grip_off)
     home = np.array([float(x) for x in args.home_q.split(',')])
+    net = getattr(leader.driver, 'take_stats', None) if leader is not None else None
+    tee = None
+    if net is not None:
+        leader.driver.keys = keys          # 노트북 창에서 누른 키도 이 실행기 키로 (콘솔 키도 그대로)
+        from leader_remote import TeeStdout
+        sys.stdout = tee = TeeStdout(sys.stdout, leader.driver)   # 이 콘솔 글(준비됨·결과·상태 줄)을 노트북 창에도
     base_id = int(time.time()) % 100000 * 1000
     scn_dir = os.path.join(out, 'scenarios')
     os.makedirs(scn_dir, exist_ok=True)
@@ -391,6 +408,8 @@ def main(argv=None):
             human = human_from_args(args)
             op = make_operator(args, name, human) if virtual else None
             state = {'skip': False}
+            if net is not None:
+                net()                      # 원격 리더 통신 통계를 이 에피소드부터 다시 센다
             print(f'\n[{k}/{len(todo)}] {name}: ' + ('홈 자세에 놓는 중…' if args.full_cycle else '시작 자세로 옮기는 중…'))
 
             def wait_start(state=state):
@@ -461,6 +480,11 @@ def main(argv=None):
             if state.get('quit'):
                 quit_all = True
             print(f'\n  결과 {result}, {len(rec)} 주기, {time.time() - t1:.0f} s')
+            ns = net() if net is not None else None
+            if ns is not None:
+                print(f'  원격 리더: 받음 {ns["rx"]}, 잃음 {ns["lost"]} ({(ns["loss"] or 0) * 100:.1f}%), '
+                      f'도착 간격 p99 {ns["gap_p99_ms"]} ms · 최대 {ns["gap_max_ms"]} ms, 서보 읽기 실패 {ns["read_err"]}, '
+                      f'키 {ns["keys"]}')
             if len(rec) and result not in ('reach', 'place', 'scan'):
                 stamp = time.strftime('%Y%m%d-%H%M%S')
                 path = os.path.join(out, f'{name}__{stamp}' + ('.npz' if result == 'done' else '.failed.npz'))
@@ -474,6 +498,7 @@ def main(argv=None):
                          residual_off_s=args.residual_off,
                          sensor_seed=seed, sensor=wrist.summary() if wrist else 'computed',
                          leader=leader_name(args), clutch_source=args.clutch, human=human_cfg,
+                         leader_net=ns,
                          operator=op.config() if op is not None else None, operator_spec=args.operator,
                          op_seed=op_seed(name, args.seed) if virtual else None, cam_bias=cam_bias(scn_out).tolist(),
                          **extra)
@@ -486,6 +511,8 @@ def main(argv=None):
         print('\n중단')
     finally:
         link.close()
+        if tee is not None and sys.stdout is tee:
+            sys.stdout = tee.stream
         if leader is not None:
             leader.close()
 
