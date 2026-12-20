@@ -52,6 +52,7 @@ class CycleConfig:
     track_err_mm: float = 3.0          # 용접 중 추종 오차 (실측 토치 − 직전 목표 위치)
     track_err_s: float = 0.3
     seam_lost_s: float = 0.5           # 손목 단면이 연속으로 없을 때 (5 mm/s면 2.5 mm)
+    section_stale_s: float = 0.3       # 렌더 센서: 새 장이 이만큼 없으면 단면 없음 (driver가 판정, 장 사이 주기는 직전 판정)
     arc_lost_s: float = 0.2            # 용접 중 전류가 끊긴 채 이어질 때
     retract_timeout_s: float = 60.0
 

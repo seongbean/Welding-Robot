@@ -68,8 +68,19 @@ def test_expert_full_cycle(tmp_path, link_setup, inject, expect, paused):
     if expect == 'done':
         mid = ['paused', 'approach', 'arc_on', 'weld'] if paused else []
         assert seq == ['approach', 'arc_on', 'weld', *mid, 'crater', 'retract', 'idle']
-        # 끝은 홈 자세 근처
+        # 끝은 홈 자세 근처, 홈 ↔ 대기 위치는 관절 이동 (IK 없이 관절 목표)
         assert np.abs(rows['q_meas'][-1] - HOME).max() < 0.05
+        stage = rows['cycle_stage'].astype(str)
+        status = rows['status'].astype(str)
+        assert (status[stage == 'home'] == 'joint').all() and (stage == 'home').sum() > 10
+        assert (status[stage == 'weld'] != 'joint').all()
+        # Isaac 기록 요약 (cycle_reach --isaac)
+        import cycle_reach
+        f = tmp_path / 'x_cycle.npz'
+        rec.save(str(f), scn_out, result=result, cycle=box['drv'].summary())
+        summ = cycle_reach.main(['--isaac', str(tmp_path), '--home-q=' + ','.join(str(v) for v in HOME)])
+        assert summ[0]['result'] == 'done' and summ[0]['stages']['approach:home']['joint'] > 10
+        assert summ[0]['end_q_err_rad'] < 0.05
     else:
         assert seq[-1] == 'fault'
     pause = [x['reason'] for x in box['drv'].summary()['transitions'] if x['dst'] == 'paused']

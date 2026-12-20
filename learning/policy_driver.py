@@ -36,6 +36,7 @@ class PolicyDriver:
             raise ValueError('정책 실행은 용접 구간만 담은 시나리오(episode.weld_only, make_scenarios --batch)만 지원합니다')
         self.policy, self.m, self.ex = policy, model, expert
         self.sensor = sensor        # sim_errors.wrist_sensing 센서 (렌더·광선 추적 손목 depth). None = 계산 단면
+        self.section_fresh = True   # 마지막 sense()에서 새 단면 측정이 있었나 (렌더 센서는 장을 받은 주기만 참)
         self.cfg = model.scn['expert']
         self.mode = expert.mode
         self.rng = np.random.default_rng(sensor_seed)
@@ -73,13 +74,17 @@ class PolicyDriver:
         if self.sensor is None:
             laser = self.m.laser(s, s, self.rng)
             self.buf.add(s + self.look, laser)
+            self.section_fresh = True
             return laser
         if hasattr(self.sensor, 'capture'):          # 광선 추적: 지금 실측 토치 자세로 찍음 (s_arc = 진행도)
             self.sensor.capture(self.t, T_meas, s)
         laser = np.full(5, np.nan)
-        for s_meas, sec in self.sensor.pop():
+        got = self.sensor.pop()
+        for s_meas, sec in got:
             self.buf.add(s_meas, sec)
             laser = sec
+        # 이번 주기에 이음매 안을 본 새 장이 없으면 단면 분실이 아니라 측정 사이 (상태기계 seam_lost 판정용)
+        self.section_fresh = any(0.0 <= s_meas <= 1.0 for s_meas, _ in got)
         return laser
 
     def step(self, dt: float, T_meas: np.ndarray) -> dict:

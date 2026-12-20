@@ -41,6 +41,9 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   명령으로 이어진다 (끝난 시나리오는 건너뜀, --overwrite). 작업자 난수는 learning/shared_kinematic.py와 같은 규칙
   (시나리오 이름 + --seed)이라 같은 시나리오의 운동학 실행과 같은 작업자다. 기본 출력은 <실험>/runs/<--run>/shared_<성격>.
   키보드는 읽지 않는다 (멈춤은 Ctrl+C, 같은 명령으로 이어 돎). Isaac 잔차 폐루프 검증용 (docs/final-validation.md 5단계).
+  --full-cycle과 같이 쓰면 통합 실행이 된다: 시작 트리거는 자동, 일시정지 뒤 --resume-after초(기본 1)에 자동 재개,
+  가상 작업자는 용접 단계에서만 개입한다. 상태기계 입력도 자동뿐이다 (여러 줄을 붙여 넣으면 남은 글자가 키로 들어가 q·x가
+  눌리던 문제를 피함). 기본 출력은 shared_cycle_<성격>.
 - --cam-bias 좌우,높이,작업각,진행각 [mm, mm, deg, deg]: 손목 카메라 외부 보정 오차를 모든 시나리오에 같게 넣는다
   (shared_kinematic.py와 같음, 계산 단면과 렌더 단면 모두). --pick N: 시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic과 같은 순서).
 """
@@ -70,7 +73,7 @@ from learning.residual_policy import timing_summary  # noqa: E402
 from learning.shared_control import HumanCorrection, SharedDriver, intervention_stats  # noqa: E402
 from policy_to_sim import HOME_Q, build_report, load_policy, print_report, select, sensor_seed  # noqa: E402
 from sim_errors.part_errors import cam_bias, save_scenario, set_cam_bias  # noqa: E402
-from weld_cycle.driver import KeyInputs, make_cycle  # noqa: E402
+from weld_cycle.driver import AutoInputs, KeyInputs, make_cycle  # noqa: E402
 from weld_cycle.faults import FaultPlan  # noqa: E402
 
 
@@ -323,6 +326,8 @@ def main(argv=None):
                     help='손목 카메라 외부 보정 오차 [mm, mm, deg, deg]를 모든 시나리오에 같게 (shared_kinematic과 같음)')
     ap.add_argument('--pick', type=int, help='시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic --pick과 같은 순서)')
     ap.add_argument('--overwrite', action='store_true', help='--operator 묶음에서 이미 끝난 시나리오도 다시 돈다')
+    ap.add_argument('--resume-after', type=float, default=1.0,
+                    help='--operator --full-cycle: 일시정지 뒤 자동 재개까지 [s] (음수면 자동 재개 안 함, 일시정지로 끝남)')
     from seam_path import runtime as seam_runtime
     seam_runtime.add_args(ap, isaac=True)
     from sim_errors import wrist_sensing
@@ -333,8 +338,6 @@ def main(argv=None):
     wrist = wrist_sensing.from_args(args, log=lambda m: print(m, flush=True))
     virtual = args.operator is not None
     if virtual:
-        if args.full_cycle:
-            ap.error('--operator는 --full-cycle과 같이 쓰지 않습니다 (가상 작업자는 용접 단계만)')
         if args.operator != 'none':
             from learning.virtual_operator import make_style
             try:
@@ -355,8 +358,9 @@ def main(argv=None):
     if not tag and os.path.isfile(args.policy):
         print(f'주의: {args.policy}는 고정 기본 정책 목록에 없음 (sha256 {digest[:12]}…). 기록에는 해시를 남긴다.')
     run = args.run or tag or os.path.basename(os.path.dirname(os.path.abspath(args.policy))) or 'policy'
-    sub = ('shared_cycle' if args.full_cycle else
-           f'shared_{args.operator.replace(":", "-").replace(",", "-")}' if virtual else 'shared')
+    op_tag = args.operator.replace(':', '-').replace(',', '-') if virtual else ''
+    sub = ('shared_cycle' + (f'_{op_tag}' if virtual else '') if args.full_cycle else
+           f'shared_{op_tag}' if virtual else 'shared')
     out = args.out or str(paths.exp_dir(args.exp, 'runs') / run / sub if args.exp
                           else paths.scratch_dir(sub, run))
     os.makedirs(out, exist_ok=True)
@@ -380,6 +384,7 @@ def main(argv=None):
                        human=human_cfg, follower_urdf=args.follower_urdf,
                        follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
                        full_cycle=args.full_cycle, inject=args.inject, residual=args.residual,
+                       resume_after=args.resume_after if virtual and args.full_cycle else None,
                        sensor=wrist.config() if wrist else 'computed',
                        residual_sha256=paths.file_sha256(args.residual) if args.residual else None,
                        seam_path=seam.config() if seam else 'scenario', policy_device=args.policy_device,
@@ -465,13 +470,15 @@ def main(argv=None):
             if args.full_cycle:
                 keys.clear()
 
-                def make_driver(m, e, seed=seed, human=human, cyc=cyc):
+                def make_driver(m, e, seed=seed, human=human, cyc=cyc, op=op):
                     cyc['drv'] = make_cycle(
                         m, e, weld_factory=lambda m2, e2: SharedDriver(
-                            policy, m2, e2, human, human_input, residual=residual, sensor_seed=seed,
+                            policy, m2, e2, human, op if virtual else human_input, residual=residual, sensor_seed=seed,
                             residual_off_s=args.residual_off, sensor=wrist,
-                            residual_enabled=residual_enabled if residual is not None else None),
-                        inputs=KeyInputs(keys), faults=FaultPlan.from_specs(args.inject))
+                            residual_enabled=residual_enabled if residual is not None and not virtual else None),
+                        inputs=(AutoInputs(None if args.resume_after < 0 else args.resume_after) if virtual
+                                else KeyInputs(keys)),
+                        faults=FaultPlan.from_specs(args.inject))
                     return cyc['drv']
                 start = None
             elif virtual:

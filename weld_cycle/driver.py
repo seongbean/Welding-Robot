@@ -30,6 +30,8 @@ from .faults import FaultPlan
 from .state_machine import CONFIG_PATH, CycleConfig, CycleStateMachine, Inputs
 from .welder import VirtualWelder
 
+MIN_LIFT_MM = 20.0   # 관절 이동을 쓸 때 대기 위치(시작점 위)의 최소 높이. 이보다 낮게만 닿으면 시작하지 않음
+
 CYCLE_FIELDS = ('cycle_stage', 'arc_cmd', 'crater_cmd', 'arc_detected', 'cycle_event', 'track_err_mm',
                 'section_valid', 'ik_ok', 'workspace_ok', 'estop')
 
@@ -45,6 +47,7 @@ class MotionConfig:
     scan_dwell_s: float = 0.5
     park_tol_mm: float = 2.0
     workspace_margin_mm: float = 150.0
+    ptp_speed_rad_s: float = 0.4
 
     @classmethod
     def load(cls, path: str | None = None, **override) -> 'MotionConfig':
@@ -124,7 +127,9 @@ class CycleDriver:
 
     inputs(ctx) → dict(trigger, stop, estop, collision, interlock_reset 중 필요한 것). 기본 AutoInputs.
     faults: FaultPlan (시험용 고장 주입). stop_on_fault: fault에 들어가면 실행을 끝낸다 (실행기 기본).
-    T_park: 대기 위치 (None이면 추정 시작점에서 이등분 방향 park_lift_mm 위). on_status(status)로 IK 실패를 받는다."""
+    T_park: 대기 위치 (None이면 추정 시작점에서 이등분 방향 park_lift_mm 위). on_status(status)로 IK 실패를 받는다.
+    setup_joints를 부르면 홈 ↔ 대기 위치는 관절 이동이고, 그 구간의 step 결과에 q_target(관절 목표)이 들어간다
+    (실행기는 IK 없이 그 관절로 보냄). 부르지 않으면 q_target은 늘 None."""
 
     def __init__(self, model, weld, T_park: np.ndarray | None = None, cfg: CycleConfig | None = None,
                  motion: MotionConfig | None = None, inputs=None, welder=None, faults: FaultPlan | None = None,
@@ -145,16 +150,29 @@ class CycleDriver:
                 getattr(weld, k)[:] = 0.0
         self.look = float(model.scn['sensors']['laser_lookahead'])
         self.T_park = self._default_park() if T_park is None else np.asarray(T_park, dtype=float)
+        self.T_rest = self.T_park.copy()  # 사이클이 시작·끝나는 자세 (관절 이동을 쓰면 홈 자세)
+        self.ptp_pts = np.zeros((0, 3))   # 홈 ↔ 대기 관절 이동 경로의 토치 끝 점 (작업공간 상자용)
         self.ws_lo, self.ws_hi = self._workspace()
         self.T_cmd = self.T_park.copy()
         self.T_goal = self.T_park.copy()
-        self.plan: list[tuple] = []       # [(이름, 끝 포즈 또는 None(머묾), 속도 mm/s 또는 머무는 시간 s)]
+        # [(이름, 끝: 포즈 | None(머묾) | ('q', 관절), 속도 mm/s | 머무는 시간 s | 관절 속도 rad/s)]
+        self.plan: list[tuple] = []
         self.seg_t = 0.0
         self.seg_from = self.T_cmd
         self.stage = 'park'
         self.prescan_done = False
+        # 관절 공간 이동 (setup_joints로 켬): 홈 ↔ 대기 위치. 없으면 모두 직선(데카르트) 이동
+        self.fk = None
+        self.q_home = self.q_park = self.q_meas = self.q_target = None
+        self.q_from = None
+        self.near_part = False            # 대기 위치를 지나 모재 쪽으로 들어갔음 (후퇴 때 lift·park가 필요)
+        self.paused_stage = ''
+        self.T_lift = None
+        self.park_lift_used_mm = float(self.mc.park_lift_mm)
+        self.approach_height_used_mm = float(self.mc.approach_height_mm)
         self.ik_ok = True
         self.section_valid = True
+        self.t_fresh = 0.0                # 마지막으로 새 단면 장을 받은 사이클 시각 (용접 시작·재개 때 다시 잼)
         self.weld_done = False
         self.weld_timeout = False
         self.t = 0.0
@@ -171,9 +189,53 @@ class CycleDriver:
         T[:3, 3] += R[:, 2] * self.mc.park_lift_mm * MM
         return T
 
+    def setup_joints(self, fk, ik, q_home, q_seed) -> str:
+        """Isaac 실행기용: 홈 자세 ↔ 대기 위치를 관절 공간 이동(PTP)으로 한다.
+
+        직선(데카르트)으로 홈에서 시작점까지 가면 IK가 이어지는 해 가지가 용접만 실행의 시작 자세와 달라질 수 있다
+        (opti3 필릿: 용접 중 관절 리밋에 닿음, 파이프: 손목이 뒤집힌 채 귀환). 그래서 대기 위치(추정 시작점 위 park_lift_mm)의
+        관절 자세를 q_seed(용접 경로를 따라 고른 시작점 해, expert_to_sim.check_reach)에서 이어 풀고 (팔이 안 닿으면 더 낮게), 홈과 그 사이는 관절 보간,
+        대기 위치부터 모재 쪽은 지금처럼 직선 이동을 쓴다. fk(q) → 4x4, ik(T, seed) → (q, 받아들일 만한가, 오차).
+        반환: '' 또는 실패 이유."""
+        # 시작점에서 위로 10 mm씩 올리며 앞 해로 다음 해를 푼다 (같은 해 가지 유지). park_lift_mm까지 못 가면
+        # 닿는 가장 높은 곳을 대기 위치로 쓴다 (opti3 파이프: 100 mm 위는 팔이 안 닿음). MIN_LIFT_MM보다 낮으면 실패.
+        # 시작점 위(스캔) 높이도 이 높이를 넘지 않게 줄인다.
+        T0 = start_target(self.weld, 0.0)
+        R = self.m.seam_est(0.0)[1][0]
+        q, q_park, lift, err = np.asarray(q_seed, dtype=float), None, 0.0, 0.0
+        for h in np.append(np.arange(0.0, self.mc.park_lift_mm, 10.0), self.mc.park_lift_mm):
+            T_c = T0.copy()
+            T_c[:3, 3] += R[:, 2] * h * MM
+            q_h, ok, err = ik(T_c, q)
+            if not ok:
+                break
+            q, q_park, lift = np.asarray(q_h, dtype=float), np.asarray(q_h, dtype=float), float(h)
+        if q_park is None or lift < MIN_LIFT_MM:
+            return f'대기 위치 IK 실패 (시작점 위 {lift:.0f} mm까지, 오차 {err:.4f})'
+        self.park_lift_used_mm = lift
+        self.approach_height_used_mm = min(float(self.mc.approach_height_mm), lift)   # 스캔 높이도 닿는 곳까지만
+        self.fk = fk
+        self.q_home = np.asarray(q_home, dtype=float).copy()
+        self.q_park = np.asarray(q_park, dtype=float).copy()
+        self.q_meas = self.q_home.copy()
+        self.T_park = np.asarray(fk(self.q_park), dtype=float)
+        self.T_rest = np.asarray(fk(self.q_home), dtype=float)
+        # 관절 보간 경로는 토치 끝이 곡선을 그리므로 작업공간 상자에 그 경로의 점도 넣는다
+        self.ptp_pts = np.array([np.asarray(fk((1 - a) * self.q_home + a * self.q_park), dtype=float)[:3, 3]
+                                 for a in np.linspace(0.0, 1.0, 21)])
+        self.ws_lo, self.ws_hi = self._workspace()
+        self.T_cmd = self.T_rest.copy()
+        self.T_goal = self.T_rest.copy()
+        self.seg_from = self.T_cmd
+        return ''
+
+    def observe_q(self, q) -> None:
+        """관절 실측 (Isaac 실행기가 매 주기 step 전에). 관절 이동 구간의 출발 자세로 쓴다."""
+        self.q_meas = np.asarray(q, dtype=float).copy()
+
     def _workspace(self) -> tuple[np.ndarray, np.ndarray]:
         p = self.m.seam_est(np.linspace(0, 1, 21))[0]
-        pts = np.vstack([p, self.T_park[:3, 3][None]])
+        pts = np.vstack([p, self.T_park[:3, 3][None], self.T_rest[:3, 3][None], self.ptp_pts])
         marg = self.mc.workspace_margin_mm * MM
         return pts.min(axis=0) - marg, pts.max(axis=0) + marg
 
@@ -184,7 +246,7 @@ class CycleDriver:
     def _above(self, s: float) -> np.ndarray:
         T = start_target(self.weld, s).copy()
         R = self.m.seam_est(s)[1][0]
-        T[:3, 3] += R[:, 2] * self.mc.approach_height_mm * MM
+        T[:3, 3] += R[:, 2] * self.approach_height_used_mm * MM
         return T
 
     # --- 이동 계획
@@ -192,12 +254,20 @@ class CycleDriver:
         self.plan = list(segs)
         self.seg_t = 0.0
         self.seg_from = self.T_cmd.copy()
+        self.q_from = None
         self.stage = self.plan[0][0] if self.plan else 'hold'
+
+    @staticmethod
+    def _is_joint(seg) -> bool:
+        return isinstance(seg[1], tuple) and seg[1][0] == 'q'
 
     def _seg_duration(self, seg) -> float:
         _, T_to, v = seg
         if T_to is None:
             return float(v)
+        if self._is_joint(seg):
+            q0 = self.q_from if self.q_from is not None else self.q_meas
+            return max(0.3, float(np.abs(T_to[1] - q0).max()) / v)
         d, _ = pose_err(self.seg_from, T_to)
         ang = float(np.linalg.norm(R_to_rotvec(self.seg_from[:3, :3].T @ T_to[:3, :3]))) / DEG
         return max(0.3, d / v, ang / self.mc.ang_speed_deg_s)
@@ -207,16 +277,37 @@ class CycleDriver:
             return self.T_cmd
         seg = self.plan[0]
         self.stage = seg[0]
+        if self._is_joint(seg) and self.q_from is None:
+            self.q_from = self.q_meas.copy()            # 관절 구간은 지금 실측 관절에서 출발
         self.seg_t += dt
         dur = self._seg_duration(seg)
-        T = self.seg_from if seg[1] is None else interp_pose(self.seg_from, seg[1], self.seg_t / dur)
+        if self._is_joint(seg):
+            a = min(1.0, self.seg_t / dur)
+            self.q_target = (1 - a) * self.q_from + a * seg[1][1]
+            T = np.asarray(self.fk(self.q_target), dtype=float)
+        else:
+            T = self.seg_from if seg[1] is None else interp_pose(self.seg_from, seg[1], self.seg_t / dur)
         if self.seg_t >= dur:
             if seg[0] == 'scan':
                 self.prescan_done = True
+            if seg[0] == 'above':
+                self.near_part = True
+            elif seg[0] == 'park' or (seg[0] == 'lift' and self.fk is not None):
+                self.near_part = False
             self.plan.pop(0)
             self.seg_from = T.copy()
             self.seg_t = 0.0
+            self.q_from = None
         return T
+
+    def _approach_segs(self) -> list[tuple]:
+        """처음 접근: (관절 이동이면 홈 → 대기 위치) → 시작점 위 → 스캔 → 용접 자세."""
+        mc = self.mc
+        segs = [('above', self._above(0.0), mc.approach_speed_mm_s), ('scan', None, mc.scan_dwell_s),
+                ('descend', self.T_goal, mc.descend_speed_mm_s)]
+        if self.fk is not None and not self.near_part:
+            segs.insert(0, ('home', ('q', self.q_park), mc.ptp_speed_rad_s))
+        return segs
 
     @property
     def plan_done(self) -> bool:
@@ -225,34 +316,48 @@ class CycleDriver:
     def _enter(self, phase: str, prev: str, T_meas: np.ndarray) -> None:
         mc = self.mc
         if phase == 'approach':
-            if prev == 'paused':                    # 재개: 멈춘 진행도의 용접 자세로
+            if prev == 'paused':
+                self.T_cmd = T_meas.copy()
+            if prev == 'paused' and self.prescan_done:      # 재개: 멈춘 진행도의 용접 자세로 바로
                 s = self.weld.s
                 self.T_goal = start_target(self.weld, s)
-                self.T_cmd = T_meas.copy()
                 self._set_plan([('descend', self.T_goal, mc.descend_speed_mm_s)])
                 if hasattr(self.weld, 'residual_event'):
                     self.weld.residual_event('start')
-            else:
+            else:                                            # 처음, 또는 스캔 전에 멈췄다 재개
                 self.prescan_done = False
                 self.T_goal = start_target(self.weld, 0.0)
-                self._set_plan([('above', self._above(0.0), mc.approach_speed_mm_s), ('scan', None, mc.scan_dwell_s),
-                                ('descend', self.T_goal, mc.descend_speed_mm_s)])
+                self._set_plan(self._approach_segs())
         elif phase == 'retract':
             if prev == 'paused':
                 self.T_cmd = T_meas.copy()
-            segs = [('park', self.T_park, mc.approach_speed_mm_s)]
-            if not (prev == 'paused' and self.sm.paused_from == 'retract'):
-                T_up = self.T_cmd.copy()
-                T_up[:3, 3] -= T_up[:3, 2] * mc.retract_height_mm * MM      # 토치 반대 방향으로 뺌
-                segs.insert(0, ('lift', T_up, mc.approach_speed_mm_s))
+            home = [('home', ('q', self.q_home), mc.ptp_speed_rad_s)] if self.fk is not None else []
+            resumed = prev == 'paused' and self.sm.paused_from == 'retract'
+            if self.fk is not None and not self.near_part:
+                segs = home                                  # 모재에서 떨어져 있음: 관절로 홈에 바로
+            elif self.fk is not None:
+                segs = [self._lift_seg(resumed)] + home      # 들어 올린 뒤 관절로 홈 (끝점 → 대기 위치 직선은
+                #                                               파이프에서 관절이 크게 돌아 추종이 42 mm까지 늦음)
+            else:
+                segs = [('park', self.T_park, mc.approach_speed_mm_s)]
+                if not (resumed and self.paused_stage == 'park'):
+                    segs.insert(0, self._lift_seg(resumed))
             self._set_plan(segs)
         elif phase in ('paused', 'fault'):
+            self.paused_stage = self.stage
             self.T_cmd = T_meas.copy()                  # 지금 실측 자세에서 멈춤 (닿을 수 있는 자세)
             self._set_plan([])
             self.stage = 'hold'
         else:                                           # arc_on, weld, crater, idle: 지금 목표 유지
             self._set_plan([])
             self.stage = phase if phase != 'idle' else 'park'
+
+    def _lift_seg(self, resumed: bool) -> tuple:
+        """후퇴 첫 구간: 끝점에서 토치 반대 방향으로 retract_height_mm. 들어 올리다 멈췄다 재개하면 같은 목표로."""
+        if not (resumed and self.paused_stage == 'lift' and self.T_lift is not None):
+            self.T_lift = self.T_cmd.copy()
+            self.T_lift[:3, 3] -= self.T_lift[:3, 2] * self.mc.retract_height_mm * MM
+        return ('lift', self.T_lift, self.mc.approach_speed_mm_s)
 
     def on_status(self, status: str) -> None:
         """IK·관절 명령 결과 (Isaac 실행기). 'ik_failed'면 다음 주기 입력의 ik_ok가 거짓."""
@@ -284,17 +389,24 @@ class CycleDriver:
                      section_valid=self.section_valid and f.section_ok,
                      section_expected=s * self.m.L + self.look < self.m.L - 1e-6,
                      ik_ok=self.ik_ok and f.ik_ok, motion_timeout=self.weld_timeout,
-                     at_park=self.plan_done and pose_err(T_meas, self.T_park)[0] <= self.mc.park_tol_mm)
+                     at_park=self.plan_done and pose_err(T_meas, self.T_rest)[0] <= self.mc.park_tol_mm)
         prev = sm.phase
         sm.step(dt, inp)
         event = sm.event
         if sm.phase != prev:
             self._enter(sm.phase, prev, T_meas)
 
+        self.q_target = None
         if sm.phase == 'weld':
+            if prev != 'weld':
+                self.t_fresh = self.t          # 장 끊김 시간은 용접 시작·재개부터 잰다
             r = dict(self.weld.step(dt, T_meas))
             self.last_weld_r = r
-            self.section_valid = bool(np.isfinite(r['laser'][0]))
+            if getattr(self.weld, 'section_fresh', True):   # 렌더 센서: 장 사이 주기(단면 NaN)는 직전 판정 유지
+                self.section_valid = bool(np.isfinite(r['laser'][0]))
+                self.t_fresh = self.t
+            elif self.t - self.t_fresh > self.cfg.section_stale_s:   # 장이 끊김 (렌더 멈춤 등) = 단면 없음
+                self.section_valid = False
             self.weld_done = bool(r['done']) or float(self.weld.s) >= 1.0
             self.weld_timeout = bool(getattr(self.weld, 'done', False)) and not self.weld_done
             T = r['T_target']
@@ -322,6 +434,7 @@ class CycleDriver:
                      track_err_mm=float(inp.track_err_mm), section_valid=bool(inp.section_valid),
                      ik_ok=bool(inp.ik_ok), workspace_ok=ws_ok, estop=bool(inp.estop))
         r['extra'] = extra
+        r['q_target'] = None if self.q_target is None else self.q_target.copy()   # 관절 이동 구간이면 관절 목표
         return r
 
     def _row(self, T: np.ndarray) -> dict:
