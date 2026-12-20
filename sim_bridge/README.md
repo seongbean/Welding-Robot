@@ -143,6 +143,13 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
 `expert_to_sim`은 트리거를 자동으로 누르고 일시정지 뒤 `--resume-after`초에 재개한다. `shared_to_sim`은 s = 시작·재개, q = 작업 중지(아크 끄고 일시정지,
 일시정지에서 한 번 더 = 후퇴), x = 비상정지이고, 클러치와 r은 용접 중 그대로다. 옵션을 주지 않으면 예전과 똑같이 용접 구간만 돈다.
 
+**통합 실행:** `shared_to_sim.py --full-cycle`에 잔차(`--residual`), 렌더 손목 센서(`--sensor render`, receiver `--wrist-live`),
+고정 카메라 경로(`--seam-path capture`)를 같이 줄 수 있다 (가짜 receiver 시험 `sim_bridge/test/test_integrated_link.py`).
+`--auto-start`를 더하면 s를 기다리지 않고 에피소드마다 바로 시작하고, 일시정지 뒤 `--resume-after`초(기본 1)에 자동 재개한다.
+`--mock`과 같이 쓰고 클러치(c)를 누르지 않으면 사람 보정이 0이라 기본 정책 + 잔차만으로 여러 에피소드를 사람 없이 돈다.
+렌더 센서는 `--depth-period`마다 장이 오므로, 상태기계의 단면 분실(`seam_lost_s`)은 이음매 안을 본 새 장이 들어온 주기로만 판정한다
+(장 사이 주기는 직전 판정 유지, 기록 `section_valid`도 같음).
+
 ## 확인 안 된 것
 
 - `opti3.urdf` 경로: indy-ros2-jazzy 안의 실제 위치로 바꿔 쓴다(xacro만 있으면 알려 줄 것).

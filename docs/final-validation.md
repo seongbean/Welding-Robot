@@ -104,8 +104,11 @@
    lockstep 결과는 추론 시간을 드러내지 않으므로 이 값으로 판단합니다. 같은 시각 `nvidia-smi`로 GPU 메모리도 기록합니다
    (렌더 캡처 중 GPU 메모리 부족으로 receiver가 멈춘 적이 있음, [20261217-seam-runtime](experiments/20261217-seam-runtime.md)).
 
-7. **전체 주기**: `shared_to_sim --full-cycle --sensor render` 또는 `expert_to_sim --full-cycle`로 시편군마다 몇 개, 고장 주입
-   (`--inject`) 포함. 상태기계 임계값(`weld_cycle/config/cycle.yaml`)은 이 기록의 추종 오차·단면 분실 분포로 확정합니다.
+7. **전체 주기 (통합 실행)**: `shared_to_sim --full-cycle --residual <residual.pt> --sensor render --seam-path capture`로
+   상태기계 + 기본 정책 + 잔차 + 사람 개입 + 렌더 센서 + 고정 카메라 경로를 한 번에 돕니다. 사람 없이 여러 개는 `--mock --auto-start`
+   (클러치를 안 쥐어 사람 보정 0), 사람 세션은 `--port COM3 --clutch key`. 시편군마다 몇 개, 고장 주입(`--inject`) 포함.
+   `expert_to_sim --full-cycle`은 규칙 전문가로 접근·후퇴 경로만 볼 때. 상태기계 임계값(`weld_cycle/config/cycle.yaml`)은 이 기록의
+   추종 오차·단면 분실 분포로 확정합니다.
 
 8. **간섭**: `python sim_bridge\clearance_check.py <3·7단계 기록 폴더> --follower-urdf C:\...\opti3.urdf`로 토치·팔 관통 여부.
 

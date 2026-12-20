@@ -294,7 +294,8 @@ class CycleDriver:
         if sm.phase == 'weld':
             r = dict(self.weld.step(dt, T_meas))
             self.last_weld_r = r
-            self.section_valid = bool(np.isfinite(r['laser'][0]))
+            if getattr(self.weld, 'section_fresh', True):   # 렌더 센서: 장 사이 주기(단면 NaN)는 직전 판정 유지
+                self.section_valid = bool(np.isfinite(r['laser'][0]))
             self.weld_done = bool(r['done']) or float(self.weld.s) >= 1.0
             self.weld_timeout = bool(getattr(self.weld, 'done', False)) and not self.weld_done
             T = r['T_target']
