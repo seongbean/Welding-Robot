@@ -485,7 +485,7 @@ def print_status(s: Sender) -> None:
     width = max(shutil.get_terminal_size((100, 20)).columns - 1, 20)
     notes, s.new_notes = s.new_notes, []
     for n in notes:                                           # 데스크탑 실행기 알림 (준비됨, 결과 등)
-        print('\r' + fit('[데스크탑] ' + n, width).rstrip())
+        print('\r' + fit('[데스크탑] ' + n, width))         # 공백으로 채워 앞 상태 줄 글자를 지운다
     q, aux = s.last
     grip = '--' if aux is None else f'{aux:4.2f}'
     keys = ''.join(c for _, c in s.keylog.recent())
