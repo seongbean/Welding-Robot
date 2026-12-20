@@ -362,11 +362,16 @@ seq = 0                  # 물리 스텝 번호 (답장에 붙임)
 last_ack = None          # 보내는 쪽이 마지막으로 응답한 seq
 locked = False           # 잠금 단계 사용 중 (ack가 오기 시작하면 켜짐, 시간 초과면 꺼짐)
 reset_id = None
+got_first = False        # 첫 패킷을 받았다고 알렸나
+t_stopped = None         # 시뮬레이션이 멈춘 뒤 알린 시각
 
 
 def handle(data: bytes) -> None:
     """목표 패킷 하나 처리."""
-    global n_rx, last_ack, locked, reset_id, workpiece
+    global n_rx, last_ack, locked, reset_id, workpiece, got_first
+    if not got_first:
+        got_first = True
+        print(f'[receiver] 첫 패킷 받음 (물리 스텝 {seq})', flush=True)
     try:
         msg = json.loads(data.decode())
         q = np.asarray(msg['q'], dtype=float)
@@ -423,10 +428,15 @@ def drain() -> None:
 try:
     while app.is_running():
         if world.is_stopped():           # GUI에서 Stop 후 Play 하면 다시 초기화
+            if t_stopped is None or time.monotonic() - t_stopped > 10.0:
+                t_stopped = time.monotonic()
+                print('[receiver] 시뮬레이션이 멈춰 있음: 패킷을 처리하지 않는다 (Isaac 창에서 Play)', flush=True)
             world.step(render=True)
             if world.is_playing():
                 idx, target = setup()
                 seq, last_ack, locked = 0, None, False
+                t_stopped = None
+                print('[receiver] 시뮬레이션 다시 시작', flush=True)
             continue
         drain()                          # 쌓인 목표 처리 (관절 목표는 마지막 것)
         if locked:                       # 잠금 단계: 직전 답장(seq)에 대한 응답을 기다림
