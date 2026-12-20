@@ -142,6 +142,16 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
 후퇴 → 홈으로 한 사이클을 돈다. 단계와 전이 조건, 기록 필드, 고장 주입(`--inject`)은 [weld_cycle/README.md](../weld_cycle/README.md).
 `expert_to_sim`은 트리거를 자동으로 누르고 일시정지 뒤 `--resume-after`초에 재개한다. `shared_to_sim`은 s = 시작·재개, q = 작업 중지(아크 끄고 일시정지,
 일시정지에서 한 번 더 = 후퇴), x = 비상정지이고, 클러치와 r은 용접 중 그대로다. 옵션을 주지 않으면 예전과 똑같이 용접 구간만 돈다.
+홈 ↔ 대기 위치는 관절 공간 이동(IK 없이 관절 목표, 기록 `status` = joint)이고 대기 위치부터 모재 쪽은 직선이다.
+
+Isaac 없이 opti3 관절 수준으로 사이클 경로를 먼저 점검할 수 있다 (같은 배치·IK·60 Hz 관절 제한, 관절 추종은 완벽하다고 봄):
+
+```bat
+python sim_bridge\cycle_reach.py outputs\experiments\<실험>\batch --follower-urdf <opti3.urdf> --jobs 4 [--weld rule] [--ptp-off]
+```
+
+시나리오마다 결과, 단계별 IK 실패·근사 수, 최대 추종 오차, 관절 리밋 여유, 끝 자세와 홈의 차이, 쓴 대기 높이를 `cycle_reach.json`에 쓴다
+(`--exp`면 `<실험>/reach/`). `--ptp-off`는 홈에서 직선 접근(예전 동작, 비교용).
 
 ## 확인 안 된 것
 

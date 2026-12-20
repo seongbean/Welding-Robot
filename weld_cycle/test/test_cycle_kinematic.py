@@ -122,3 +122,94 @@ def test_cli(tmp_path, scn):
     d = np.load(out / 'a.npz')
     meta = json.loads(str(d['meta_json']))
     assert meta['runner'] == 'kinematic_cycle' and meta['cycle']['result'] == 'done'
+
+
+# --- 관절 공간 이동 (Isaac 실행기의 setup_joints): 장난감 팔 q = [위치 m, 회전벡터 rad]
+def _toy_arm(max_lift_mm=None, seam_p=None, seam_n=None):
+    from sim_errors.part_errors import R_to_rotvec, rotvec_to_R
+
+    def fk(q):
+        T = np.eye(4)
+        T[:3, :3] = rotvec_to_R(np.asarray(q[3:6]))
+        T[:3, 3] = q[:3]
+        return T
+
+    def ik(T, seed):
+        if max_lift_mm is not None and float(np.dot(T[:3, 3] - seam_p, seam_n)) > max_lift_mm * 1e-3 + 1e-9:
+            return np.asarray(seed, dtype=float), False, 0.01        # 이보다 위는 팔이 안 닿음
+        return np.concatenate([T[:3, 3], R_to_rotvec(T[:3, :3])]), True, 0.0
+    return fk, ik
+
+
+class _StopAt(rk.AutoInputs):
+    """t_stop초에 중지를 두 번 (두 번째는 재개 없이 후퇴)."""
+
+    def __init__(self, t_stop):
+        super().__init__(None)
+        self.t_stop = t_stop
+
+    def __call__(self, ctx):
+        out = super().__call__(ctx)
+        out['stop'] = self.t_stop <= ctx['t'] < self.t_stop + 0.05 or self.t_stop + 0.2 <= ctx['t'] < self.t_stop + 0.25
+        return out
+
+
+def _run_joint_cycle(scn, max_lift_mm=None, faults=(), dt=0.01, inputs=None):
+    from weld_cycle.driver import CycleDriver, start_target
+    from weld_cycle.faults import FaultPlan
+    model = PartErrorModel(scn)
+    drv = CycleDriver(model, rk.make_weld('expert', None, model, 0), inputs=inputs or rk.AutoInputs(1.0),
+                      faults=FaultPlan.from_specs(faults))
+    p0 = start_target(drv.weld, 0.0)[:3, 3]
+    n0 = model.seam_est(0.0)[1][0][:, 2]
+    fk, ik = _toy_arm(max_lift_mm, p0, n0)
+    home_T = drv.T_park.copy()
+    home_T[:3, 3] += np.array([0.0, 0.0, 0.2])
+    from sim_errors.part_errors import R_to_rotvec
+    q_home = np.concatenate([home_T[:3, 3], R_to_rotvec(home_T[:3, :3])])
+    why = drv.setup_joints(fk, ik, q_home, ik(start_target(drv.weld, 0.0), q_home)[0])
+    if why:
+        return why, drv, None
+    rec, q, qt_rows = Recorder(), q_home.copy(), []
+    while not drv.done:
+        drv.observe_q(q)
+        r = drv.step(dt, fk(q))
+        if r['q_target'] is not None:
+            q = r['q_target']
+            qt_rows.append(r['extra']['cycle_stage'])
+        else:
+            q = ik(r['T_target'], q)[0]
+        rec.add_expert(r, T_meas=r['T_target'], status='ok', **r['extra'])
+    return '', drv, (rec.arrays(), qt_rows, q, q_home)
+
+
+def test_joint_moves_home_to_park(scn):
+    why, drv, (rows, qt_stages, q_end, q_home) = _run_joint_cycle(scn)
+    assert why == '' and drv.result == 'done'
+    assert set(qt_stages) == {'home'}                                  # 관절 목표는 홈 ↔ 대기 위치 구간에서만
+    stage = rows['cycle_stage'].astype(str)
+    assert list(dict.fromkeys(stage[rows['phase'].astype(str) == 'retract'])) == ['lift', 'home']
+    assert np.abs(q_end - q_home).max() < 1e-9                         # 홈 자세로 돌아옴
+    assert np.linalg.norm(rows['T_target'][0, :3, 3] - q_home[:3]) < 0.01
+    assert drv.park_lift_used_mm == pytest.approx(100.0)
+    # 작업공간 상자는 홈 ↔ 대기 관절 이동 경로를 담는다
+    assert drv.ptp_pts.shape == (21, 3)
+    assert np.all(drv.ptp_pts >= drv.ws_lo) and np.all(drv.ptp_pts <= drv.ws_hi)
+
+
+def test_joint_park_lowered_when_out_of_reach(scn):
+    why, drv, _ = _run_joint_cycle(scn, max_lift_mm=35.0)
+    assert why == '' and drv.result == 'done'
+    assert drv.park_lift_used_mm == pytest.approx(30.0)                # 10 mm씩 올려 닿는 가장 높은 곳
+    assert drv.approach_height_used_mm == pytest.approx(30.0)          # 스캔 높이도 그만큼
+    why, drv, _ = _run_joint_cycle(scn, max_lift_mm=15.0)
+    assert why.startswith('대기 위치 IK 실패')
+
+
+def test_joint_stop_before_part_goes_home(scn):
+    """대기 위치 전(홈 → 대기 관절 이동 중)에 멈추면 lift 없이 관절로 홈에 바로 간다."""
+    why, drv, (rows, _, q_end, q_home) = _run_joint_cycle(scn, inputs=_StopAt(0.3))
+    assert drv.result == 'aborted'
+    stage = rows['cycle_stage'].astype(str)
+    assert 'lift' not in set(stage) and 'above' not in set(stage)
+    assert np.abs(q_end - q_home).max() < 1e-9

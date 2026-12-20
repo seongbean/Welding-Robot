@@ -234,6 +234,33 @@ def scan_fixed(link: SimLink, q_hold: np.ndarray, scene: dict, reset_id: int, fo
     return None
 
 
+def joint_step(stepper: FollowerStepper, q_goal) -> np.ndarray | None:
+    """IK 없이 관절 목표로 한 주기 (전체 사이클의 홈 ↔ 대기 위치 관절 이동). 관절 속도 제한은 FollowerStepper와 같이
+    가장 큰 관절이 max_joint_step이 되도록 같은 비율로 줄인다. 다음 IK는 이 관절에서 시작한다.
+    실측이 리밋 밖이거나 추종 오차가 max_track_error를 넘으면 FollowerStepper.step처럼 None (보내지 않음)."""
+    q_goal = np.asarray(q_goal, dtype=float)
+    if stepper.q_cmd is None:
+        stepper.q_cmd = stepper.q_meas.copy()
+    if stepper.use_measured and stepper.q_meas is not None:     # FollowerStepper.step과 같은 안전 확인 (관절 실측 기준)
+        out = stepper.out_of_limits(stepper.q_meas)
+        err = float(np.max(np.abs(stepper.q_cmd - stepper.q_meas)))
+        if out:
+            stepper.status, stepper.detail = 'out_of_limits', out
+            return None
+        if err > stepper.max_track_error:
+            stepper.q_cmd, stepper.q_ik = stepper.q_meas.copy(), None
+            stepper.status, stepper.detail = 'tracking_error', f'{err:.3f} rad'
+            return None
+    dq = q_goal - stepper.q_cmd
+    peak = float(np.max(np.abs(dq)))
+    if peak > stepper.max_step:
+        dq *= stepper.max_step / peak
+    stepper.q_cmd = stepper.q_cmd + dq
+    stepper.q_ik = stepper.q_cmd.copy()
+    stepper.status = 'joint'
+    return stepper.q_cmd
+
+
 def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_path: str, *, home_q: np.ndarray,
                 use_scenario_pose: bool = False, sensor_seed: int = 0, reset_id: int = 1, max_time: float = 400.0,
                 log=print, make_driver=None, wait_start=None, full_cycle: bool = False,
@@ -282,6 +309,14 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
              'phase': expert.phase}
 
     msg = None
+    if full_cycle and hasattr(driver, 'setup_joints'):     # 홈 ↔ 대기 위치는 관절 이동 (weld_cycle CycleDriver)
+        def ik(T, seed):
+            q, ok, err = kin.ik(to_se3(T), seed, iters=300)
+            return q, bool(ok or err <= stepper.tol), float(err)
+        why = driver.setup_joints(lambda q: kin.fk(q).homogeneous, ik, np.asarray(home_q, dtype=float), q_seam0)
+        if why:
+            log(why)
+            return rec, model.scn, 'reach'
     if full_cycle:
         if not place_robot(link, home_q, scene, reset_id):
             log('로봇을 홈 자세에 놓지 못함 (receiver가 reset_q를 지원하는지, 실행 중인지 확인)')
@@ -329,9 +364,12 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
             continue
         t_prev = t
         T_meas = kin.fk(stepper.q_meas).homogeneous
+        if hasattr(driver, 'observe_q'):
+            driver.observe_q(stepper.q_meas)
         r = expert.step(min(dt, 0.05)) if driver is None else driver.step(min(dt, 0.05), T_meas)
         stepper.on_target(to_se3(r['T_target']), t)
-        q = stepper.step(t)
+        q_goal = r.get('q_target')
+        q = stepper.step(t) if q_goal is None else joint_step(stepper, q_goal)
         if hasattr(driver, 'on_status'):
             driver.on_status(stepper.status)
         scene.update(s_arc=r['s_arc'], phase=r['phase'])
