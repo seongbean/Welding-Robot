@@ -31,6 +31,8 @@ Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으�
 - --wrist-live (--exp/--depth-out과 같이): 손목 장마다 <depth>/wrist_live/에 바로 쓰고 답장에 'wrist' 알림
   {seq, path, q, t}를 붙인다. 정책 실행기(policy_to_sim.py / shared_to_sim.py --sensor render)가 이 장으로 단면 관측을
   만든다 (최종 검증, docs/final-validation.md). 관측 주기에 맞춰 --depth-period 0.1을 같이 준다.
+- --livestream: 이 PC에 창을 띄우지 않고 Isaac 화면(GUI 포함)을 WebRTC로 내보낸다. 다른 PC(노트북)의 Isaac Sim WebRTC
+  Streaming Client에서 이 PC IP로 접속한다. 매 스텝 렌더한다. 리더를 노트북에 꽂는 구성은 docs/remote-leader.md.
 """
 from __future__ import annotations
 
@@ -58,6 +60,10 @@ ap.add_argument('--physics-hz', type=float, default=60.0, help='물리 주기 (�
 ap.add_argument('--lockstep', action='store_true', help='보내는 쪽 응답(ack)을 받고 다음 스텝 (잠금 단계)')
 ap.add_argument('--lockstep-timeout', type=float, default=0.5)
 ap.add_argument('--headless', action='store_true')
+ap.add_argument('--livestream', action='store_true',
+                help='Isaac 화면을 WebRTC로 내보냄 (다른 PC에서 Isaac Sim WebRTC Streaming Client로 이 PC IP에 접속). '
+                     '이 PC에는 창을 띄우지 않고 매 스텝 렌더한다 (--headless와 같이 주면 이 옵션이 이김). docs/remote-leader.md')
+ap.add_argument('--livestream-ip', help='--livestream: 클라이언트에 알릴 이 PC 주소 (보통 필요 없음. VPN 주소로 접속할 때 그 주소)')
 ap.add_argument('--base-link', default='/World/indy/link0', help='URDF base_frame(link0)에 해당하는 prim')
 ap.add_argument('--no-marker', action='store_true', help='목표 포즈 마커 끄기')
 ap.add_argument('--scenario', help='모재 오차 시나리오 JSON (sim_errors/make_scenarios.py)')
@@ -85,13 +91,32 @@ if args.wrist_live and args.no_wrist_cam:
 from isaacsim import SimulationApp  # noqa: E402
 
 _app_cfg = {'headless': args.headless}
+if args.livestream:
+    # Isaac Sim 예제 standalone_examples/api/isaacsim.simulation_app/livestream.py와 같은 설정: 창 없이 GUI를 스트림으로
+    _app_cfg.update({'headless': True, 'hide_ui': False, 'width': 1280, 'height': 720,
+                     'window_width': 1920, 'window_height': 1080})
 if (args.depth_out or args.exp) and not args.depth_render_defaults:
     # depth를 찍을 때: 렌더 영상이 찍는 순간의 자세를 보이게 한다. 기본값(DLSS 시간 누적 업스케일·비동기 렌더)에서는
     # 손목 영상이 기록 관절각보다 0~15 물리 스텝 늦은 자세를 보였다 (20261204-depth-section 3단계)
     _app_cfg['anti_aliasing'] = 0
     _app_cfg['extra_args'] = ['--/app/asyncRendering=false', '--/app/asyncRenderingLowLatency=false',
                               '--/exts/isaacsim.core.throttling/enable_async=false']
+if args.livestream and args.livestream_ip:
+    _app_cfg.setdefault('extra_args', []).append(
+        f'--/exts/omni.kit.livestream.app/primaryStream/publicIp={args.livestream_ip}')
 app = SimulationApp(_app_cfg)
+if args.livestream:
+    import omni.kit.app  # noqa: E402
+    app.set_setting('/app/window/drawMouse', True)
+    _ext = omni.kit.app.get_app().get_extension_manager()
+    for _name in ('omni.kit.livestream.app', 'omni.kit.livestream.webrtc'):      # 6.x, 예전 이름
+        if _ext.set_extension_enabled_immediate(_name, True):
+            print(f'화면 스트리밍 켬 ({_name}): 다른 PC의 Isaac Sim WebRTC Streaming Client에서 이 PC IP로 접속 '
+                  f'(방화벽 TCP 49100, UDP 47998 허용, 클라이언트 한 대만)', flush=True)
+            break
+    else:
+        print('주의: 스트리밍 확장(omni.kit.livestream.app)을 켜지 못함. 원격 데스크탑(Moonlight 등)으로 보세요', flush=True)
+RENDER_EVERY_STEP = args.livestream or not args.headless
 
 import numpy as np  # noqa: E402
 from isaacsim.core.api import World  # noqa: E402
@@ -412,7 +437,7 @@ try:
             if last_ack is None or last_ack < seq:
                 locked = False           # 보내는 쪽이 멈춤: 다음 ack까지 자유 진행
         robot.apply_action(ArticulationAction(joint_positions=target))
-        world.step(render=not args.headless or (rig is not None and rig.want_render((seq + 1) * PHYS_DT)))
+        world.step(render=RENDER_EVERY_STEP or (rig is not None and rig.want_render((seq + 1) * PHYS_DT)))
         if world.is_playing():
             seq += 1
             q_meas = robot.get_joint_positions()[idx]
