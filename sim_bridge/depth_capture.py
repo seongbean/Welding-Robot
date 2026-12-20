@@ -117,6 +117,8 @@ class DepthRig:
         self.errors: dict[str, int] = {}
         self.T_tcp_cam = None
         self.T_fixed_cmd = np.eye(4)
+        self.fixed_local = None
+        self.pin_warned: set[str] = set()    # 에피소드마다 카메라별로 한 번만 알림
         self.live = bool(live) and wrist is not None
         self.live_dir = os.path.join(out_dir, 'wrist_live')
         self._live = None              # 지금 에피소드의 마지막 실시간 장 {'seq', 'path', 'q', 't'}
@@ -140,6 +142,27 @@ class DepthRig:
                 op = x.AddTransformOp()
             op.Set(np_to_gf(T_parent_child))
 
+    def _pin(self, name: str, path: str, T_parent_child: np.ndarray) -> None:
+        """찍기 직전에 카메라를 놓은 자세로 되돌린다. GUI 뷰포트에서 이 카메라를 통해 보며 화면을 돌리거나 확대하면
+        Kit이 카메라 프림 자체를 옮기는데, 실행기는 장착 자세가 그대로라고 보고 단면을 재므로 센서가 어긋난다
+        (20261220-isaac-final 사람 세션: 손목 카메라가 23° 돌고 바닥까지 거리가 0.11 → 0.25 m가 되어 단면을 잃음)."""
+        prim = self.stage.GetPrimAtPath(path)
+        T = np.asarray(T_parent_child, dtype=float)
+        cur = gf_to_np(UsdGeom.Xformable(prim).GetLocalTransformation())
+        if np.allclose(cur, T, atol=1e-7):
+            return
+        self._set_local(path, T)
+        if name in self.pin_warned:
+            return
+        self.pin_warned.add(name)
+        dT = np.linalg.inv(T) @ cur
+        ang = np.degrees(np.arccos(np.clip((np.trace(dT[:3, :3]) - 1.0) / 2.0, -1.0, 1.0)))
+        after = gf_to_np(UsdGeom.Xformable(prim).GetLocalTransformation())
+        ok = np.allclose(after, T, atol=1e-6)
+        self.log(f'[depth] {name} 카메라가 놓은 자세에서 {np.linalg.norm(dT[:3, 3]) * 1e3:.1f} mm, {ang:.1f}° 움직여 있어 '
+                 + ('되돌렸습니다. 이 카메라를 통해 보며 화면을 돌리면 센서가 움직입니다: 보기는 Perspective 시점으로 하세요'
+                    if ok else '되돌리려 했지만 더 강한 층의 값에 가려 되돌리지 못했습니다'))
+
     # --- 패킷마다
     def on_packet(self, msg: dict, workpiece) -> None:
         scene = msg.get('scene') if isinstance(msg, dict) else None
@@ -155,6 +178,7 @@ class DepthRig:
             self.fixed_done = False
             self.last_wrist_t = -1e9
             self._live = None
+            self.pin_warned = set()
         self.last_packet_step = self.steps_in_ep
         phase = str(scene.get('phase', ''))
         if self.phase == 'weld' and phase != 'weld':
@@ -165,7 +189,8 @@ class DepthRig:
         self.T_place = workpiece.model.T_place
         if self.specs['fixed'] is not None and not self.fixed_done:
             T_cam = dc.T_base_fixed(self.specs['fixed'], workpiece.model)
-            self._set_local(dc.FIXED_PRIM, self.T_wb @ T_cam @ dc.FLIP)
+            self.fixed_local = self.T_wb @ T_cam @ dc.FLIP
+            self._set_local(dc.FIXED_PRIM, self.fixed_local)
             self.T_fixed_cmd = T_cam
         tgt = msg.get('target')
         if (self.specs['wrist'] is not None and self.azimuth is None and self.phase == 'weld'
@@ -295,6 +320,8 @@ class DepthRig:
     def _capture_fixed(self, world, seq, t, q) -> None:
         self.fixed_done = True
         s = self.specs['fixed']
+        if self.fixed_local is not None:
+            self._pin('fixed', dc.FIXED_PRIM, self.fixed_local)
         depth, T_base_cam, view, proj = self._grab(world, 'fixed', hide_robot=self.fixed_hide_robot)
         path = os.path.join(self.out, 'fixed', self._stem() + '.npz')
         dc.save_fixed(path, depth, dc.intrinsics(s), T_base_cam, self.scn, self.T_place, self.s_arc,
@@ -308,6 +335,7 @@ class DepthRig:
     def _capture_wrist(self, world, seq, t, q) -> None:
         self.last_wrist_t = t
         s = self.specs['wrist']
+        self._pin('wrist', dc.WRIST_PRIM, self.T_tcp_cam @ dc.FLIP)
         depth, T_base_cam, view, proj = self._grab(world, 'wrist')
         u0, v0, w, h = dc.roi_window(s)
         b = self.wrist_buf

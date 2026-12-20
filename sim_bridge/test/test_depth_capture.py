@@ -219,3 +219,54 @@ def test_rig_waits_for_render(tmp_path, monkeypatch):
                     log=logs.append)
     rig3._grab(world, 'fixed')                    # 예전 방식 (--depth-render-defaults)
     assert len(rep.calls['step']) == 2 and len(renders) == 13
+
+
+def test_rig_repins_camera_moved_by_viewport(tmp_path, monkeypatch):
+    """GUI 뷰포트에서 손목 카메라를 통해 보며 화면을 돌리면 카메라 프림이 옮겨진다. 찍기 직전에 장착 자세로 되돌리고 한 번 알린다."""
+    stage = Usd.Stage.Open(os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'posco_torch.usd'))
+    omni = types.ModuleType('omni')
+    omni.replicator = types.ModuleType('omni.replicator')
+    rep = _fake_rep(stage)
+    omni.replicator.core = rep
+    monkeypatch.setitem(sys.modules, 'omni', omni)
+    monkeypatch.setitem(sys.modules, 'omni.replicator', omni.replicator)
+    monkeypatch.setitem(sys.modules, 'omni.replicator.core', rep)
+    from pxr import Gf
+    from sim_bridge.depth_capture import DepthRig, scene_matrix
+
+    EMPTY.clear()
+    STEP_FAILS.clear()
+    logs = []
+    T_wb = scene_matrix(stage, '/World/indy/link0')
+    rig = DepthRig(stage, T_wb, str(tmp_path), dc.spec(dc.WRIST, period=0.1, roi=64), None,
+                   settle_steps=1, log=logs.append)
+    cfg = __import__('yaml').safe_load(open(os.path.join(REPO, 'sim_errors', 'config', 'part_errors.yaml'), encoding='utf-8'))
+    model = PartErrorModel(sample_scenario(family_cfg(cfg), np.random.default_rng(0), 0))
+    workpiece = types.SimpleNamespace(path='/x/t_0003.json', model=model)
+    T_tool = np.linalg.inv(T_wb) @ scene_matrix(stage, '/World/indy/link6/tcp') @ dc.T_tcp_tool()
+    from sim_errors.part_errors import R_to_quat_xyzw
+    target = list(T_tool[:3, 3]) + list(R_to_quat_xyzw(T_tool[:3, :3]))
+    world = types.SimpleNamespace(render=lambda: None)
+
+    def run(k0, k1):
+        for k in range(k0, k1):
+            rig.on_packet({'scene': {'phase': 'weld', 's_arc': 0.0}, 'reset_id': 3, 'target': target}, workpiece)
+            rig.after_step(world, k + 1, (k + 1) / 60.0, np.zeros(6))
+
+    run(0, 8)
+    T_expect = T_tool @ dc.T_tool_wrist(dc.WRIST, float(rig.azimuth))
+    # 뷰포트 조작 흉내: 세션 층에서 카메라를 뒤로 15 cm 빼고 20° 돌림 (Kit이 쓰는 것처럼 다른 변환 연산으로)
+    prim = stage.GetPrimAtPath(dc.WRIST_PRIM)
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        x = UsdGeom.Xformable(prim)
+        x.ClearXformOpOrder()
+        x.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.05, 0.15))
+        x.AddRotateXYZOp().Set(Gf.Vec3f(20.0, 0.0, 0.0))
+    run(8, 30)
+    rig.flush()
+    w = dc.load_wrist(str(tmp_path / 'wrist' / 't_0003_r3.npz'))
+    assert len(w['t']) >= 3
+    for T in w['T_base_cam']:                                     # 옮긴 뒤 장도 렌더 자세 = 툴 자세 × 장착 자세
+        np.testing.assert_allclose(T, T_expect, atol=1e-6)
+    pins = [m for m in logs if '되돌렸습니다' in m]
+    assert len(pins) == 1 and 'wrist' in pins[0] and 'Perspective' in pins[0]
