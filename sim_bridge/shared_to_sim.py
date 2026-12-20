@@ -34,10 +34,18 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   x = 비상정지(하드 인터록, 에피소드 끝). 클러치·r은 용접 단계에서 그대로. 기본 출력은 <실험>/runs/<--run>/shared_cycle
   (사이클 기록은 시연·상태기계 확인용, 요약은 용접 단계 행만 본다). --inject로 고장을 넣는다 (weld_cycle/faults.py).
 - --sensor render: 단면 관측을 Isaac 렌더 손목 depth로 만든다 (policy_to_sim.py와 같음, receiver --wrist-live 필요).
+- --operator standard | eager | lazy | random | mix:a,b | none: 사람 대신 가상 작업자(learning/virtual_operator.py)가
+  개입한다 (none = 개입 없음, 기본 정책 + 잔차만). 리더·키보드 시작 트리거 없이 바로 시작하고, 묶음 실행이 멈추면 같은
+  명령으로 이어진다 (끝난 시나리오는 건너뜀, --overwrite). 작업자 난수는 learning/shared_kinematic.py와 같은 규칙
+  (시나리오 이름 + --seed)이라 같은 시나리오의 운동학 실행과 같은 작업자다. 기본 출력은 <실험>/runs/<--run>/shared_<성격>.
+  q = 지금 에피소드 멈춤. Isaac 잔차 폐루프 검증용 (docs/final-validation.md 5단계).
+- --cam-bias 좌우,높이,작업각,진행각 [mm, mm, deg, deg]: 손목 카메라 외부 보정 오차를 모든 시나리오에 같게 넣는다
+  (shared_kinematic.py와 같음, 계산 단면과 렌더 단면 모두). --pick N: 시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic과 같은 순서).
 """
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import sys
@@ -59,7 +67,7 @@ from learning.features import load_episode  # noqa: E402
 from learning.residual_policy import timing_summary  # noqa: E402
 from learning.shared_control import HumanCorrection, SharedDriver, intervention_stats  # noqa: E402
 from policy_to_sim import HOME_Q, build_report, load_policy, print_report, select, sensor_seed  # noqa: E402
-from sim_errors.part_errors import save_scenario  # noqa: E402
+from sim_errors.part_errors import cam_bias, save_scenario, set_cam_bias  # noqa: E402
 from weld_cycle.driver import KeyInputs, make_cycle  # noqa: E402
 from weld_cycle.faults import FaultPlan  # noqa: E402
 
@@ -210,6 +218,30 @@ def summarize_interventions(out: str) -> dict:
     return res
 
 
+def leader_name(args) -> str:
+    return f'virtual:{args.operator}' if args.operator is not None else 'mock' if args.mock else args.port
+
+
+def op_seed(name: str, seed: int) -> int:
+    """가상 작업자 난수 시드: learning/shared_kinematic.py와 같은 규칙 (같은 시나리오 = 같은 작업자)."""
+    from learning.shared_kinematic import name_seed
+    return name_seed(name, seed + 1)
+
+
+def make_operator(args, name: str, human: HumanCorrection):
+    """--operator → 이 에피소드의 human_input (VirtualOperator 또는 NoOperator)."""
+    from learning.virtual_operator import NoOperator, VirtualOperator, make_style
+    if args.operator == 'none':
+        return NoOperator()
+    rng = np.random.default_rng(op_seed(name, args.seed))
+    return VirtualOperator(make_style(args.operator, rng), human, rng)
+
+
+def finished(out: str, name: str) -> bool:
+    """이 시나리오의 끝난 기록(<이름>__<시각>.npz, .failed.npz 아님)이 out에 있나."""
+    return any(not f.endswith('.failed.npz') for f in glob.glob(os.path.join(glob.escape(out), name + '__*.npz')))
+
+
 def main(argv=None):
     for st in (sys.stdout, sys.stderr):
         try:
@@ -260,6 +292,13 @@ def main(argv=None):
     ap.add_argument('--policy-device', default='auto', help='기본 정책을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
     ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
+    ap.add_argument('--operator', help='사람 대신 가상 작업자: standard | eager | lazy | random | mix:a,b | none '
+                                       '(리더·시작 키 없이 묶음 실행, learning/virtual_operator.py)')
+    ap.add_argument('--seed', type=int, default=0, help='--operator 작업자 난수 시드 (시나리오 이름과 섞음, shared_kinematic과 같음)')
+    ap.add_argument('--cam-bias', type=lambda s: floats(s, 4), metavar='좌우,높이,작업각,진행각',
+                    help='손목 카메라 외부 보정 오차 [mm, mm, deg, deg]를 모든 시나리오에 같게 (shared_kinematic과 같음)')
+    ap.add_argument('--pick', type=int, help='시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic --pick과 같은 순서)')
+    ap.add_argument('--overwrite', action='store_true', help='--operator 묶음에서 이미 끝난 시나리오도 다시 돈다')
     from seam_path import runtime as seam_runtime
     seam_runtime.add_args(ap, isaac=True)
     from sim_errors import wrist_sensing
@@ -268,8 +307,19 @@ def main(argv=None):
     args = ap.parse_args(argv)
     seam = seam_runtime.from_args(args)
     wrist = wrist_sensing.from_args(args, log=lambda m: print(m, flush=True))
-    if not args.mock and not args.port:
-        ap.error('--port 또는 --mock 중 하나가 필요합니다')
+    virtual = args.operator is not None
+    if virtual:
+        if args.full_cycle:
+            ap.error('--operator는 --full-cycle과 같이 쓰지 않습니다 (가상 작업자는 용접 단계만)')
+        if args.operator != 'none':
+            from learning.virtual_operator import make_style
+            try:
+                make_style(args.operator, np.random.default_rng(0))       # 이름 확인
+            except ValueError as e:
+                ap.error(str(e))
+        args.clutch = 'virtual'
+    elif not args.mock and not args.port:
+        ap.error('--port 또는 --mock 중 하나가 필요합니다 (사람 없이 돌리려면 --operator)')
     if not args.scenarios:
         ap.error('--scenarios가 필요합니다')
     if args.mock:
@@ -281,16 +331,28 @@ def main(argv=None):
     if not tag and os.path.isfile(args.policy):
         print(f'주의: {args.policy}는 고정 기본 정책 목록에 없음 (sha256 {digest[:12]}…). 기록에는 해시를 남긴다.')
     run = args.run or tag or os.path.basename(os.path.dirname(os.path.abspath(args.policy))) or 'policy'
-    sub = 'shared_cycle' if args.full_cycle else 'shared'
+    sub = ('shared_cycle' if args.full_cycle else
+           f'shared_{args.operator.replace(":", "-").replace(",", "-")}' if virtual else 'shared')
     out = args.out or str(paths.exp_dir(args.exp, 'runs') / run / sub if args.exp
                           else paths.scratch_dir(sub, run))
     os.makedirs(out, exist_ok=True)
     todo = select(args.scenarios, args.split, args.only, args.per_family, args.limit)
-    print(f'시나리오 {len(todo)}개 (나눔 {args.split}) → {os.path.abspath(out)}')
+    if args.pick:
+        from learning.shared_kinematic import pick_spread
+        todo = pick_spread(todo, args.pick)
+    for _, scn in todo:
+        if args.cam_bias is not None:
+            set_cam_bias(scn, args.cam_bias)
+    n_all = len(todo)
+    if virtual and not args.overwrite:
+        todo = [(name, scn) for name, scn in todo if not finished(out, name)]
+    print(f'시나리오 {n_all}개 (나눔 {args.split})' + (f', 새로 돌릴 것 {len(todo)}개, 작업자 {args.operator}' if virtual else '')
+          + (f', 카메라 보정 오차 {args.cam_bias}' if args.cam_bias is not None else '') + f' → {os.path.abspath(out)}')
     human_cfg = human_from_args(args).config()
     paths.record_stage(args.exp, 'shared_to_sim', policy=args.policy, policy_sha256=digest, policy_tag=tag,
                        scenarios=args.scenarios, split=args.split, only=args.only, per_family=args.per_family,
-                       limit=args.limit, out=out, leader='mock' if args.mock else args.port, clutch=args.clutch,
+                       limit=args.limit, out=out, leader=leader_name(args), clutch=args.clutch,
+                       operator=args.operator, seed=args.seed if virtual else None, cam_bias=args.cam_bias, pick=args.pick,
                        human=human_cfg, follower_urdf=args.follower_urdf,
                        follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
                        full_cycle=args.full_cycle, inject=args.inject, residual=args.residual,
@@ -313,8 +375,8 @@ def main(argv=None):
     stepper = build_stepper(args.follower_config, args.follower_urdf)
     link = SimLink(args.listen, args.send, stepper.kin.nq)
     keys = Keys()
-    leader = build_leader(args)
-    clutch = Clutch(args.clutch, keys, args.grip_on, args.grip_off)
+    leader = None if virtual else build_leader(args)
+    clutch = None if virtual else Clutch(args.clutch, keys, args.grip_on, args.grip_off)
     home = np.array([float(x) for x in args.home_q.split(',')])
     base_id = int(time.time()) % 100000 * 1000
     scn_dir = os.path.join(out, 'scenarios')
@@ -327,6 +389,7 @@ def main(argv=None):
             save_scenario(scn, scn_path)
             seed = sensor_seed(name)
             human = human_from_args(args)
+            op = make_operator(args, name, human) if virtual else None
             state = {'skip': False}
             print(f'\n[{k}/{len(todo)}] {name}: ' + ('홈 자세에 놓는 중…' if args.full_cycle else '시작 자세로 옮기는 중…'))
 
@@ -356,7 +419,8 @@ def main(argv=None):
             def log(msg, **kw):
                 if msg.startswith('\r') and kw.get('end') == '':
                     h = human.applied
-                    msg = (msg[:msg.rfind('|')] + f'| 클러치 {"ON " if clutch.state else "OFF"} 사람 좌우 {h[0]:+4.1f} '
+                    on = op.clutch if op is not None and hasattr(op, 'clutch') else bool(clutch and clutch.state)
+                    msg = (msg[:msg.rfind('|')] + f'| 클러치 {"ON " if on else "OFF"} 사람 좌우 {h[0]:+4.1f} '
                            f'높이 {h[1]:+4.1f} mm 각 {h[2]:+4.1f}/{h[3]:+4.1f}°' + (' 초기화' if human.resetting else '')
                            + ('' if residual is None or res_switch['on'] else ' 잔차 OFF'))
                 print(msg, **kw)
@@ -376,6 +440,12 @@ def main(argv=None):
                             residual_enabled=residual_enabled if residual is not None else None),
                         inputs=KeyInputs(keys), faults=FaultPlan.from_specs(args.inject))
                     return cyc['drv']
+                start = None
+            elif virtual:
+                def make_driver(m, e, seed=seed, human=human, op=op):
+                    return SharedDriver(policy, m, e, human, op, residual=residual, sensor_seed=seed,
+                                        stop_requested=lambda: keys.take('q'), residual_off_s=args.residual_off,
+                                        sensor=wrist)
                 start = None
             else:
                 def make_driver(m, e, seed=seed, human=human):
@@ -403,7 +473,9 @@ def main(argv=None):
                          residual_timing=timing_summary(residual.timings) if residual is not None else None,
                          residual_off_s=args.residual_off,
                          sensor_seed=seed, sensor=wrist.summary() if wrist else 'computed',
-                         leader='mock' if args.mock else args.port, clutch_source=args.clutch, human=human_cfg,
+                         leader=leader_name(args), clutch_source=args.clutch, human=human_cfg,
+                         operator=op.config() if op is not None else None, operator_spec=args.operator,
+                         op_seed=op_seed(name, args.seed) if virtual else None, cam_bias=cam_bias(scn_out).tolist(),
                          **extra)
                 st = intervention_stats(rec.arrays())
                 print(f'  기록 {path}: 클러치 {st["n_clutch"]}회 (시간 {st["clutch_frac"] * 100:.0f}%), '
@@ -414,7 +486,8 @@ def main(argv=None):
         print('\n중단')
     finally:
         link.close()
-        leader.close()
+        if leader is not None:
+            leader.close()
 
     print_report(build_report(out, args.policy))
     res = summarize_interventions(out)

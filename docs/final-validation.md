@@ -85,8 +85,11 @@
 
 5. **잔차와 공유 제어**: 잔차 실험([잔차 모방학습 정책 설계](residual-imitation.md))에서 채택한 잔차 모델로
    - 가상 작업자, 운동학 광선 추적: `shared_kinematic --sensor raycast --cam-bias 0,0.5,1,0 --residual <residual.pt> --operator standard`
-   - 실제 사람, Isaac: `shared_to_sim --sensor render --residual <residual.pt>`로 치우침 묶음을 (receiver는 3단계와 같게). 클러치는 키보드(`--clutch key`)를
-     권장합니다 (SO-102 그리퍼는 쉴 때 클러치가 ON으로 읽힘).
+   - 가상 작업자, Isaac: `shared_to_sim --operator none|standard --cam-bias 0,0.5,1,0 --pick 4 --sensor render --seam-path capture --residual <residual.pt>`
+     (리더·시작 키 없이 묶음으로 돌고, 멈추면 같은 명령으로 이어짐. 작업자 난수는 같은 시나리오의 `shared_kinematic`과 같음.
+     결과 `<실험>/runs/<--run>/shared_<성격>/`). R0(잔차 없음), R1(MLP), 후보(ACT)를 같은 시나리오로 돌려 채택 기준을 Isaac 측정 오차로 다시 봅니다.
+   - 실제 사람, Isaac: `shared_to_sim --sensor render --residual <residual.pt>`로 치우침 묶음을 (receiver는 3단계와 같게, `--cam-bias`로 치우침).
+     클러치는 키보드(`--clutch key`)를 권장합니다 (SO-102 그리퍼는 쉴 때 클러치가 ON으로 읽힘).
    - 보정 치우침은 학습 값(높이 0.5 mm, 작업각 1°) 묶음과, 학습과 다른 크기·방향 묶음(재보정 흉내, 예: 0,0.3,-0.7,0)을 나눠 봅니다.
      운동학은 `residual_experiment --stage unseen,report`(`--unseen-bias`)가 한 번에 돕니다. 치우침은 관측에 보이지 않아 잔차는 학습 값에
      맞춘 보정을 그대로 내므로, 학습에 안 쓴 묶음은 합격선 없이 해로움(남은 오차, 해로운 보정 비율, 작업자 쥔 시간)을 보고합니다
@@ -106,7 +109,11 @@
 
 8. **간섭**: `python sim_bridge\clearance_check.py <3·7단계 기록 폴더> --follower-urdf C:\...\opti3.urdf`로 토치·팔 관통 여부.
 
-9. **기록**: `docs/experiments/<E>.md`에 결과를 적고 [실험 표](experiments/README.md) 맨 위에 한 줄.
+9. **보고서**: `python sim_bridge\final_report.py --exp %E%`가 3·4단계(`base-v1-render`, `base-v1-computed-isaac`, `rule-computed-isaac`,
+   `base-v1-render-noise`)와 5단계 Isaac·운동학 잔차 실행(`<run>/shared_none`, `shared_standard`, `kin_none`, `kin_standard`, 사람 세션 `shared`)을
+   읽어 아래 합격 기준과 잔차 채택 판단을 `<실험>/report.md`, `final_summary.json`으로 냅니다.
+
+10. **기록**: `docs/experiments/<E>.md`에 결과를 적고 [실험 표](experiments/README.md) 맨 위에 한 줄.
 
 ## 합격 기준 (제안, 사용자 확정 필요)
 

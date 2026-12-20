@@ -130,6 +130,11 @@ python sim_bridge\shared_to_sim.py --policy %K%\runs\mlp_all\policy.pt --base-ta
   사람 보정 `human_c`(유지 오프셋 포함, 잔차 정답 = `residual_c + human_c`), 합계 `policy_c`, 클러치·초기화 표시, 10 Hz 정책 관측 `obs`와 meta의 정책 경로·sha256·
   고정 이름·사람 보정 설정. 끝나면 `eval_isaac.json`(정책 실행기와 같은 오차, 명령 = 합계)과 `interventions.json`(클러치 횟수·시간, 초기화, 사람 보정 크기).
 - 리더 없이 확인: `--port COM3` 대신 `--mock` (사인파 리더, c로 클러치).
+- 사람 없이 묶음: `--operator standard`(가상 작업자, `learning/virtual_operator.py`) 또는 `--operator none`(개입 없음, 기본 정책 + 잔차만).
+  리더·시작 키 없이 바로 시작하고 끝난 시나리오는 건너뛰므로 멈추면 같은 명령으로 이어진다 (`--overwrite`). 출력 `<실험>/runs/<--run>/shared_<성격>/`.
+  작업자 난수는 `learning.shared_kinematic`과 같은 규칙이라 같은 시나리오의 운동학 실행과 비교된다. `--cam-bias 0,0.5,1,0`(손목 카메라 고정 치우침,
+  리더 세션에도 씀), `--pick 4`(시편군마다 강도 비율대로 4개)와 같이 써서 Isaac 잔차 폐루프를 본다 ([최종 검증](../docs/final-validation.md) 5단계).
+- 최종 검증 보고서: `python sim_bridge\final_report.py --exp <실험>` (렌더 센서 최종 묶음 합격 기준 + 잔차 채택 판단, Isaac 없이 기록만 읽음).
 
 ## 7. 전체 사이클: 규칙 상태기계 (--full-cycle)
 

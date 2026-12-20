@@ -81,3 +81,66 @@ def test_shared_runner_records_intervention(tmp_path, monkeypatch):
     with open(out / 'interventions.json', encoding='utf-8') as f:
         assert json.load(f)['episodes'][0]['n_reset'] == 1
     assert (out / 'eval_isaac.json').is_file()
+
+
+def test_shared_runner_virtual_operator(tmp_path, monkeypatch):
+    """--operator: 리더·시작 키 없이 가상 작업자가 개입하고, --cam-bias가 기록 시나리오에 남고, 다시 돌리면 건너뛴다."""
+    with open(DEFAULT_CFG, encoding='utf-8') as f:
+        cfg = yaml.safe_load(f)
+    scn_dir = tmp_path / 'batch'
+    scn_dir.mkdir()
+    name, scn = make_batch(cfg, {'clean': 1, 'single': 0, 'mixed': 0, 'hard': 0}, seed=2)[0]
+    scn = copy.deepcopy(scn)
+    scn['geometry']['length'] = 0.05
+    save_scenario(scn, str(scn_dir / name))
+
+    class NoKeys(ScriptedKeys):
+        def __init__(self):
+            self.pending, self.calls = [], 0
+
+    class FakeResidual:
+        """늘 높이 −0.5 mm를 내는 잔차 (torch 없이 실행기 연결만 봄)."""
+        device = 'cpu'
+
+        def __init__(self, path, **kw):
+            self.timings = []
+
+        def __call__(self, obs, base_c):
+            self.timings.append(0.001)
+            return np.array([0.0, -0.5, 0.0, 0.0])
+
+        def reset(self):
+            pass
+
+        def config(self):
+            return {'path': 'fake', 'device': self.device}
+
+    import learning.residual_policy as rp
+    monkeypatch.setattr(rp, 'ResidualPolicy', FakeResidual)
+    res_path = tmp_path / 'residual.pt'
+    res_path.write_bytes(b'x')
+    monkeypatch.setattr(shared_to_sim, 'Keys', NoKeys)
+    monkeypatch.setattr(shared_to_sim, 'build_leader', lambda args: pytest.fail('리더를 열면 안 됨'))
+    out = tmp_path / 'out'
+    argv = ['--policy', 'rule', '--scenarios', str(scn_dir), '--split', 'all', '--out', str(out),
+            '--operator', 'eager', '--cam-bias', '0,2,3,0', '--residual', str(res_path), '--follower-urdf', os.path.join(HERE, 'test_arm.urdf'),
+            '--follower-config', os.path.join(HERE, 'follower_test_arm.yaml'), f'--home-q={HOME}',
+            '--send', '127.0.0.1:19892', '--listen', '127.0.0.1:19893', '--max-time', '60']
+    for k in range(2):
+        rx = FakeReceiver(('127.0.0.1', 19892), ('127.0.0.1', 19893))
+        rx.start()
+        try:
+            assert shared_to_sim.main(argv) == 0
+        finally:
+            rx.stop = True
+            rx.join(2)
+            rx.sock.close()
+        assert len(sorted(out.glob('*.npz'))) == 1             # 두 번째 실행은 끝난 시나리오를 건너뜀
+    rec, scn_out, meta = load_episode(str(sorted(out.glob('*.npz'))[0]))
+    assert meta['leader'] == 'virtual:eager' and meta['operator']['name'] == 'eager'
+    assert meta['op_seed'] == shared_to_sim.op_seed(os.path.splitext(name)[0], 0)
+    assert np.allclose(meta['cam_bias'], [0, 0.002, np.radians(3), 0])
+    assert np.allclose(scn_out['sensors']['cam_bias'], meta['cam_bias'])
+    assert 'op_err' in rec and rec['clutch'].astype(bool).any()      # 치우침 2 mm·3°를 보고 작업자가 클러치를 쥠
+    assert np.abs(rec['human_c']).max() > 0.1
+    assert np.isclose(rec['residual_c'][-1, 1], -0.5) and meta['residual_timing']['p99_ms'] == pytest.approx(1.0)
