@@ -167,3 +167,20 @@ def test_render_frames_between_cycles_are_not_seam_lost(scn, stop_s, pauses):
         t_stop = [t for ph, v, s, t in rows if ph == 'weld' and s >= stop_s][0]
         t_pause = [t for ph, v, s, t in rows if ph == 'paused'][0]
         assert t_pause - t_stop == pytest.approx(0.3 + 0.5, abs=0.12)    # section_stale_s + seam_lost_s
+
+
+def test_cycle_report_reads_folder(tmp_path, scn):
+    """weld_cycle.report: 사이클 기록 폴더 → 결과별 수, 단계 시간, 임계값 근거 (고장 넣은 기록은 근거에서 뺌)."""
+    from weld_cycle import report
+    for name, inject in (('a', []), ('b', ['seam_lost@0.3:1.0'])):
+        rec, drv = rk.run_episode(scn, 'expert', faults=inject)
+        rec.save(str(tmp_path / f'{name}.npz'), scn, result=drv.result, runner='kinematic_cycle', cycle=drv.summary())
+    assert report.main([str(tmp_path)]) == 0
+    res = json.loads((tmp_path / 'cycle_summary.json').read_text(encoding='utf-8'))
+    assert res['n'] == 2 and res['results'] == {'done': 2} and res['arc_outside_arc_phases'] == 0
+    ev = res['evidence_no_fault']
+    assert ev['n'] == 1 and ev['pauses'] == 0 and ev['section_lost_s_max'] < 0.1     # 시나리오 단면 결측 몇 주기
+    assert ev['track_err_mm_max'] is not None and ev['track_err_mm_max'] < 3.0
+    b = [e for e in res['episodes'] if e['file'] == 'b.npz'][0]
+    assert b['pause_reasons'] == ['seam_lost'] and b['section_lost_s'] >= 0.45
+    assert set(res['mean_phase_s_done']) >= {'approach', 'arc_on', 'weld', 'crater', 'retract'}

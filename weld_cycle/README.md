@@ -12,6 +12,7 @@
 | [`welder.py`](welder.py) | 가상 용접기: 점화 확인·아크 OFF 확인을 타이머로 대신 (실제 용접기는 같은 인터페이스로 감쌈) |
 | [`faults.py`](faults.py) | 시험용 고장 주입 `--inject` (단면 분실, 추종 오차, IK 실패, 아크 끊김, 비상정지, 작업 중지, 점화 실패) |
 | [`run_kinematic.py`](run_kinematic.py) | Isaac 없이 도는 전체 사이클 실행기 |
+| [`report.py`](report.py) | 사이클 기록 폴더 요약 `python -m weld_cycle.report <폴더>...`: 결과별 수, 단계 시간, 일시정지 이유, 고장 없는 기록의 추종 오차·단면 없음 최장 시간·시작 자세 오차 (임계값 근거, `cycle_summary.json`) |
 | [`config/cycle.yaml`](config/cycle.yaml) | 임계값·시간·이동 속도 (모두 가정값) |
 
 ## 단계와 전이

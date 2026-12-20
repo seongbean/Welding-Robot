@@ -178,3 +178,11 @@ def test_integrated_full_cycle(tmp_path, monkeypatch, operator):
     if auto:
         assert meta['operator_spec'] == operator and meta['leader'] == f'virtual:{operator}'
     assert (out / 'eval_isaac.json').is_file() and (out / 'interventions.json').is_file()
+    # 사이클 요약 (임계값 근거): 렌더 센서 meta도 모은다
+    from weld_cycle import report
+    assert report.main([str(out)]) == 0
+    summ = json.loads((out / 'cycle_summary.json').read_text(encoding='utf-8'))
+    assert summ['results'] == {'done': 1} and summ['arc_outside_arc_phases'] == 0
+    assert summ['episodes'][0]['sensor']['sensor'] == 'render'
+    if not auto:
+        assert summ['evidence_no_fault']['section_lost_s_max'] < 0.2

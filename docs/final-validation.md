@@ -108,7 +108,7 @@
    상태기계 + 기본 정책 + 잔차 + 사람 개입 + 렌더 센서 + 고정 카메라 경로를 한 번에 돕니다. 사람 없이 여러 개는 `--operator none`
    (개입 없음) 또는 `--operator standard`(가상 작업자, 시작 트리거 자동·일시정지 뒤 자동 재개), 사람 세션은 `--port COM3 --clutch key`. 시편군마다 몇 개, 고장 주입(`--inject`) 포함.
    `expert_to_sim --full-cycle`은 규칙 전문가로 접근·후퇴 경로만 볼 때. 상태기계 임계값(`weld_cycle/config/cycle.yaml`)은 이 기록의
-   추종 오차·단면 분실 분포로 확정합니다.
+   추종 오차·단면 분실 분포로 확정합니다 (`python -m weld_cycle.report <사이클 기록 폴더>`가 고장 없는 기록에서 근거를 모음).
 
 8. **간섭**: `python sim_bridge\clearance_check.py <3·7단계 기록 폴더> --follower-urdf C:\...\opti3.urdf`로 토치·팔 관통 여부.
 
