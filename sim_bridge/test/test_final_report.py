@@ -88,7 +88,7 @@ def test_final_report(tmp_path, monkeypatch):
     with open(root / 'final_summary.json', encoding='utf-8') as f:
         s = json.load(f)
     ch = s['final']['checks']
-    assert ch['completion']['pass'] and ch['completion']['total'] == 4
+    assert ch['completion']['pass'] and ch['completion']['total'] == 4 and ch['completion']['batch_total'] == 4
     assert ch['sensor_ok']['pass'] and ch['vs_rule']['pass'] and ch['gain']['pass']
     assert ch['render_vs_computed']['pass']                  # 0.2 − 0.15 = 0.05 ≤ 0.1 mm, 0.3°
     assert s['final']['runs']['render']['x2']['all']['n'] == 2

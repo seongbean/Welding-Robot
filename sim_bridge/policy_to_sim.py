@@ -15,7 +15,7 @@ expert_to_sim.run_episode를 그대로 쓰고 토치 목표를 내는 부분만 
 
 - 시나리오: --scenarios 폴더의 *.json(make_scenarios) 또는 에피소드 *.npz(안의 시나리오). --split(기본 test)만 쓴다.
   운동학 실험의 시험 에피소드 폴더를 주면 운동학 평가와 같은 시나리오로 비교된다.
-  --only(이름에 든 문자열), --per-family N(시편군마다 앞에서 N개), --limit N으로 줄인다.
+  --only(이름에 든 문자열), --per-family N(시편군마다 앞에서 N개), --pick N(시편군마다 강도 비율대로 N개), --limit N으로 줄인다.
 - 정책: policy.pt 경로, 또는 학습 없는 규칙 기준선 'rule' / 'rule-noprescan'.
 - 출력 (--out, 기본: --exp면 <실험>/runs/<--run>/isaac, 아니면 outputs/scratch/policy_isaac/<--run>):
   에피소드 .npz (끝나지 않으면 .failed.npz), receiver가 읽는 시나리오 사본 scenarios/*.json, 오차 요약 eval_isaac.json.
@@ -221,6 +221,7 @@ def main(argv=None):
     ap.add_argument('--only', help='이름에 이 문자열이 든 시나리오만 (예: pipe_)')
     ap.add_argument('--per-family', type=int, help='시편군마다 앞에서 N개만')
     ap.add_argument('--limit', type=int, help='전체 앞에서 N개만')
+    ap.add_argument('--pick', type=int, help='시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic·shared_to_sim --pick과 같은 순서)')
     ap.add_argument('--run', help='결과 폴더 이름 (기본: 정책 폴더 이름 또는 rule)')
     ap.add_argument('--out', help='출력 폴더 (기본: --exp면 <실험>/runs/<run>/isaac, 아니면 outputs/scratch/policy_isaac/<run>)')
     ap.add_argument('--kin-eval', help='같은 정책의 운동학 eval.json (같은 에피소드 비교)')
@@ -253,6 +254,9 @@ def main(argv=None):
         if args.policy not in RULES and not os.path.isfile(args.policy):
             sys.exit(f'정책 파일이 없음: {args.policy}')
         todo_all = select(args.scenarios, args.split, args.only, args.per_family, args.limit)
+        if args.pick:
+            from learning.shared_kinematic import pick_spread
+            todo_all = pick_spread(todo_all, args.pick)
         out_of = lambda name: os.path.join(out, name + '.npz')  # noqa: E731
         skipped = {} if args.overwrite else load_skipped(out)
         todo = [(n, s) for n, s in todo_all
@@ -260,7 +264,7 @@ def main(argv=None):
         print(f'시나리오 {len(todo_all)}개 (나눔 {args.split}), 새로 돌릴 것 {len(todo)}개 → {os.path.abspath(out)}')
         paths.record_stage(args.exp, 'policy_to_sim', policy=args.policy, policy_sha256=paths.file_sha256(args.policy),
                            scenarios=args.scenarios, split=args.split, only=args.only, per_family=args.per_family,
-                           limit=args.limit, out=out, follower_urdf=args.follower_urdf,
+                           limit=args.limit, pick=args.pick, out=out, follower_urdf=args.follower_urdf,
                            follower_config_sha256=paths.file_sha256(args.follower_config), n=len(todo),
                            seam_path=seam.config() if seam else 'scenario', policy_device=args.policy_device,
                            sensor=wrist.config() if wrist else 'computed')
