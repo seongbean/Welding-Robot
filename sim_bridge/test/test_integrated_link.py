@@ -84,7 +84,7 @@ class CycleKeys:
 
 
 class NoKeys(CycleKeys):
-    """아무 키도 누르지 않는다 (--auto-start 무인 실행)."""
+    """아무 키도 누르지 않는다 (--operator 무인 실행)."""
 
     START = []
 
@@ -109,10 +109,11 @@ class ConstResidual:
         return {'c': self.C.copy()}
 
 
-@pytest.mark.parametrize('auto', [False, True])
-def test_integrated_full_cycle(tmp_path, monkeypatch, auto):
-    """auto=False: 사람이 s로 시작하고 클러치를 쥔다. auto=True: --auto-start로 사람 없이, 단면 분실 고장으로
-    일시정지했다가 자동 재개한다 (사람 보정 0)."""
+@pytest.mark.parametrize('operator', [None, 'none', 'standard'])
+def test_integrated_full_cycle(tmp_path, monkeypatch, operator):
+    """operator=None: 사람(mock 리더)이 s로 시작하고 클러치를 쥔다. 'none'·'standard': --operator로 사람 없이 시작 트리거 자동,
+    단면 분실 고장으로 일시정지했다가 자동 재개한다 ('none'은 사람 보정 0, 'standard'는 가상 작업자가 용접 단계에서만 개입)."""
+    auto = operator is not None
     from expert_to_sim import build_stepper
     path, _ = short_scenario(tmp_path)
     scn_dir = os.path.dirname(path)
@@ -125,14 +126,15 @@ def test_integrated_full_cycle(tmp_path, monkeypatch, auto):
     rx = IntegratedReceiver(('127.0.0.1', 19896), ('127.0.0.1', 19897), str(depth), cam, stepper.kin)
     rx.start()
     out = tmp_path / 'out'
-    argv = ['--policy', 'rule', '--scenarios', scn_dir, '--split', 'all', '--out', str(out), '--mock',
-            '--mock-amp', '0.1', '--follower-urdf', os.path.join(HERE, 'test_arm.urdf'),
+    argv = ['--policy', 'rule', '--scenarios', scn_dir, '--split', 'all', '--out', str(out), '--follower-urdf', os.path.join(HERE, 'test_arm.urdf'),
             '--follower-config', os.path.join(HERE, 'follower_test_arm.yaml'), f'--home-q={HOME}',
             '--send', '127.0.0.1:19896', '--listen', '127.0.0.1:19897', '--max-time', '120', '--full-cycle',
             '--residual', str(tmp_path / 'residual.pt'), '--sensor', 'render',
             '--seam-path', 'capture', '--seam-captures', str(depth), '--seam-wait', '30']
     if auto:      # 이음매 50 mm, 단면은 토치 앞 30 mm라 s 0.4 뒤로는 원래 단면이 없음 → 분실 주입은 s 0.1
-        argv += ['--auto-start', '--resume-after', '0.5', '--inject', 'seam_lost@0.1:1.0']
+        argv += ['--operator', operator, '--resume-after', '0.5', '--inject', 'seam_lost@0.1:1.0']
+    else:
+        argv += ['--mock', '--mock-amp', '0.1']
     try:
         assert shared_to_sim.main(argv) == 0
     finally:
@@ -167,9 +169,12 @@ def test_integrated_full_cycle(tmp_path, monkeypatch, auto):
     rc = rec['residual_c'][weld]
     assert np.allclose(rc[-1], ConstResidual.C)
     assert np.allclose(rec['policy_c'][weld], rec['base_c'][weld] + rec['shared_c'][weld])
-    # 사람 개입(mock 리더 + 클러치)도 같이. 무인이면 클러치를 안 쥐어 사람 보정 0
-    if auto:
+    # 사람 개입(mock 리더 + 클러치)도 같이. 작업자 none이면 사람 보정 0, 용접 밖 행은 사람 보정이 없음(NaN)
+    if operator == 'none':
         assert np.abs(rec['human_c'][weld]).max() == 0.0
-    else:
+    elif operator is None:
         assert np.abs(rec['human_c'][weld]).max() > 0.01
+    assert np.isnan(rec['human_c'][phase == 'approach']).all()
+    if auto:
+        assert meta['operator_spec'] == operator and meta['leader'] == f'virtual:{operator}'
     assert (out / 'eval_isaac.json').is_file() and (out / 'interventions.json').is_file()
