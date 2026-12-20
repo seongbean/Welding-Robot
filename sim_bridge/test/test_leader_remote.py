@@ -195,6 +195,10 @@ def test_desktop_text_reaches_sender():
         drv.post_note('결과 done')
         drv.post_note('기록 a.npz')
         assert wait(lambda: snd.new_notes == ['준비됨: s = 시작', '결과 done', '기록 a.npz'])   # 같은 줄은 한 번만
+        assert not snd.desk_ended
+        drv.post_note('결과 place')          # 끝나기 직전 줄도 닫을 때 마저 간다
+        drv.close()
+        assert wait(lambda: snd.desk_ended and snd.new_notes[-1] == '결과 place' and not snd.desktop_ok)
     finally:
         stop.set()
         th.join(1)

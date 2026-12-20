@@ -263,8 +263,7 @@ class NetDriver:
             ack = now - self._t_ack >= ACK_PERIOD_S
             if ack:
                 self._t_ack = now
-                reply = {'v': PROTO, 'ack': msg['seq'], 'ok': ok, 'status': self.status,
-                         'notes': [[i, t] for i, t in self.notes]}
+                reply = self._reply_locked(msg['seq'], ok)
         if first:
             self.log(f'\n  [원격 리더] 연결됨: {peer[0]}:{peer[1]}' + ('' if ok else f' (서보 읽기 실패: {msg.get("err")})'))
         for ch in keys_new:
@@ -274,6 +273,12 @@ class NetDriver:
                 self.sock.sendto(json.dumps(reply, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), peer)
             except OSError:
                 pass
+
+    def _reply_locked(self, seq: int, ok: bool, bye: bool = False) -> dict:
+        r = {'v': PROTO, 'ack': seq, 'ok': ok, 'status': self.status, 'notes': [[i, t] for i, t in self.notes]}
+        if bye:
+            r['bye'] = True
+        return r
 
     def _check_lost(self) -> None:
         with self.lock:
@@ -291,8 +296,20 @@ class NetDriver:
             return self.q.copy(), self.aux
 
     def close(self) -> None:
+        """끝: 송신기에 남은 콘솔 줄과 '끝남'을 보낸다 (UDP라 세 번)."""
         self.stop = True
         self.thread.join(1.0)
+        with self.lock:
+            peer = self.peer
+            reply = self._reply_locked(self.seq, self.q is not None, bye=True) if peer else None
+        if reply is not None:
+            data = json.dumps(reply, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            for _ in range(3):
+                try:
+                    self.sock.sendto(data, peer)
+                except OSError:
+                    break
+                time.sleep(0.02)
         self.sock.close()
 
 
@@ -384,6 +401,7 @@ class Sender:
         self.t_ack = -1e9
         self.last = (None, None)
         self.desk_status = ''
+        self.desk_ended = False         # 데스크탑 실행기가 끝났다고 알림 (다음 응답이 오면 다시 False)
         self.note_id = -1
         self.new_notes: list[str] = []
 
@@ -416,7 +434,8 @@ class Sender:
             except (UnicodeDecodeError, ValueError):
                 continue
             if isinstance(msg, dict) and 'ack' in msg:
-                self.t_ack = time.monotonic()
+                self.desk_ended = bool(msg.get('bye'))
+                self.t_ack = -1e9 if self.desk_ended else time.monotonic()
                 if isinstance(msg.get('status'), str):
                     self.desk_status = msg['status']
                 for n in msg.get('notes') or []:
@@ -470,7 +489,9 @@ def print_status(s: Sender) -> None:
     q, aux = s.last
     grip = '--' if aux is None else f'{aux:4.2f}'
     keys = ''.join(c for _, c in s.keylog.recent())
-    if not s.desktop_ok:
+    if s.desk_ended:
+        head = '데스크탑 실행기 끝남 (다시 켜면 그대로 이어짐)'
+    elif not s.desktop_ok:
         head = '데스크탑 응답 없음 (주소·방화벽·실행기 확인)'
     else:
         head = s.desk_status or '데스크탑 연결됨'
