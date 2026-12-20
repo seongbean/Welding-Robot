@@ -94,10 +94,6 @@ def test_shared_runner_virtual_operator(tmp_path, monkeypatch):
     scn['geometry']['length'] = 0.05
     save_scenario(scn, str(scn_dir / name))
 
-    class NoKeys(ScriptedKeys):
-        def __init__(self):
-            self.pending, self.calls = [], 0
-
     class FakeResidual:
         """늘 높이 −0.5 mm를 내는 잔차 (torch 없이 실행기 연결만 봄)."""
         device = 'cpu'
@@ -119,7 +115,7 @@ def test_shared_runner_virtual_operator(tmp_path, monkeypatch):
     monkeypatch.setattr(rp, 'ResidualPolicy', FakeResidual)
     res_path = tmp_path / 'residual.pt'
     res_path.write_bytes(b'x')
-    monkeypatch.setattr(shared_to_sim, 'Keys', NoKeys)
+    monkeypatch.setattr(shared_to_sim, 'Keys', lambda: pytest.fail('가상 작업자 묶음은 키보드를 읽으면 안 됨'))
     monkeypatch.setattr(shared_to_sim, 'build_leader', lambda args: pytest.fail('리더를 열면 안 됨'))
     out = tmp_path / 'out'
     argv = ['--policy', 'rule', '--scenarios', str(scn_dir), '--split', 'all', '--out', str(out),
