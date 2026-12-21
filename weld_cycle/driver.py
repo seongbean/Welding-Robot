@@ -178,6 +178,7 @@ class CycleDriver:
         self.t = 0.0
         self.done = False
         self.stopped = False
+        self.t_wait = 0.0                 # 첫 시작 트리거 전 대기 시간 (t_max에 넣지 않음: 사람이 s를 늦게 눌러도 시간 초과 아님)
         self.t_max = 3 * model.L / (model.scn['expert']['travel_speed_mm_s'] * MM) + 300.0
         self.last_weld_r: dict | None = None
         self.track_err = 0.0
@@ -416,10 +417,12 @@ class CycleDriver:
         self.T_cmd = np.asarray(T, dtype=float).copy()
         self.welder.step(dt, sm.arc_cmd, sm.crater_cmd)
         self.t += dt
+        if sm.phase == 'idle' and sm.cycles == 0 and prev == 'idle':
+            self.t_wait += dt
 
         finished = (sm.cycles >= self.n_cycles and sm.phase == 'idle')
         self.stopped = bool(self.stop_requested())
-        self.done = (finished or (sm.phase == 'fault' and self.stop_on_fault) or self.t >= self.t_max
+        self.done = (finished or (sm.phase == 'fault' and self.stop_on_fault) or self.t - self.t_wait >= self.t_max
                      or self.stopped)
         if sm.phase == 'weld':
             r['extra'] = dict(r.get('extra', {}), weld_t=float(r['t']))     # 용접 구동기 자체 시각
@@ -452,6 +455,8 @@ class CycleDriver:
         """실행 결과: done | aborted | ignition_failed | fault:<이유> | stopped | timeout."""
         if self.sm.result and (self.sm.cycles >= self.n_cycles or self.sm.phase == 'fault'):
             return self.sm.result
+        if self.sm.phase == 'fault':                  # 사이클 시작 전(대기 중) 인터록: 끝난 사이클은 없지만 결과는 fault
+            return 'fault:' + self.sm.fault_reason
         return 'stopped' if self.stopped else 'timeout'
 
     def summary(self) -> dict:
@@ -481,17 +486,22 @@ def make_cycle(model, expert, weld_factory=None, **kw) -> CycleDriver:
 
 class KeyInputs:
     """키보드로 넣는 사이클 입력 (shared_to_sim --full-cycle). keys는 take(ch)를 가진 객체.
-    s = 시작 트리거(일시정지에서 재개), q = 작업 중지(일시정지, 일시정지에서 한 번 더 → 후퇴), x = 비상정지."""
+    s = 시작 트리거(일시정지에서 재개), q = 작업 중지(일시정지, 일시정지에서 한 번 더 → 후퇴), x = 비상정지.
+    idle_extra: 대기 안내에 덧붙일 글 (실행기가 따로 읽는 키, 예: 'n = 건너뜀')."""
 
-    def __init__(self, keys, log=print):
+    def __init__(self, keys, log=print, idle_extra: str = ''):
         self.keys, self.log = keys, log
+        self.idle_extra = idle_extra
         self.last_phase = None
 
     def __call__(self, ctx: dict) -> dict:
         if ctx['phase'] != self.last_phase:
-            hint = {'idle': 's = 시작, x = 비상정지', 'paused': f'일시정지({ctx["pause_reason"]}): s = 재개, q = 후퇴',
+            idle = 's = 시작, x = 비상정지' + (f', {self.idle_extra}' if self.idle_extra else '')
+            hint = {'idle': idle, 'paused': f'일시정지({ctx["pause_reason"]}): s = 재개, q = 후퇴',
                     'fault': '하드 인터록: 이 에피소드는 끝남'}.get(ctx['phase'])
             if hint:
                 self.log(f'\n  [{ctx["phase"]}] {hint}', flush=True)
             self.last_phase = ctx['phase']
-        return {'trigger': self.keys.take('s'), 'stop': self.keys.take('q'), 'estop': self.keys.take('x')}
+        # 대기(idle)에서는 작업 중지가 뜻이 없어 q를 남겨 둔다 (실행기가 끝내기로 읽음, shared_to_sim.idle_skip)
+        stop = ctx['phase'] != 'idle' and self.keys.take('q')
+        return {'trigger': self.keys.take('s'), 'stop': stop, 'estop': self.keys.take('x')}

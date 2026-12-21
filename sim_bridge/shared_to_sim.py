@@ -33,7 +33,8 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   learning/residual_policy.py, 게이트·퍼짐 축소 포함, --no-gate·--no-spread로 끔). meta에 잔차 설정·sha256·추론 시간.
 - --full-cycle: 규칙 상태기계로 전체 사이클을 돈다 (weld_cycle/). 로봇은 홈 자세에서 시작하고, s = 시작 트리거(접근 →
   점화 → 용접 → 크레이터 → 후퇴 → 홈), q = 작업 중지(아크 끄고 일시정지, 일시정지에서 s = 재개, q = 후퇴),
-  x = 비상정지(하드 인터록, 에피소드 끝). 클러치·r은 용접 단계에서 그대로. 기본 출력은 <실험>/runs/<--run>/shared_cycle
+  x = 비상정지(하드 인터록, 에피소드 끝), 시작 전 대기에서 n = 건너뜀, q = 끝내기. 대기 시간은 사이클 시간 한도에
+  넣지 않는다. 클러치·r은 용접 단계에서 그대로. 기본 출력은 <실험>/runs/<--run>/shared_cycle
   (사이클 기록은 시연·상태기계 확인용, 요약은 용접 단계 행만 본다). --inject로 고장을 넣는다 (weld_cycle/faults.py).
 - --sensor render: 단면 관측을 Isaac 렌더 손목 depth로 만든다 (policy_to_sim.py와 같음, receiver --wrist-live 필요).
 - --operator standard | eager | lazy | random | mix:a,b | none: 사람 대신 가상 작업자(learning/virtual_operator.py)가
@@ -239,6 +240,18 @@ def summarize_interventions(out: str) -> dict:
     with open(os.path.join(out, 'interventions.json'), 'w', encoding='utf-8') as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
     return res
+
+
+def idle_skip(cyc: dict, keys, state: dict) -> bool:
+    """--full-cycle 사람 세션: 시작 전 대기(idle)에서 n = 이 시나리오 건너뜀, q = 남은 시나리오도 끝냄 (결과 stopped).
+    사이클이 시작된 뒤의 q는 상태기계의 작업 중지라 여기서 읽지 않는다."""
+    drv = cyc.get('drv')
+    if drv is None or drv.sm.phase != 'idle' or drv.sm.cycles:
+        return False
+    if keys.take('q'):
+        state['quit'] = True
+        return True
+    return bool(keys.take('n'))
 
 
 def leader_name(args) -> str:
@@ -477,8 +490,9 @@ def main(argv=None):
                             residual_off_s=args.residual_off, sensor=wrist,
                             residual_enabled=residual_enabled if residual is not None and not virtual else None),
                         inputs=(AutoInputs(None if args.resume_after < 0 else args.resume_after) if virtual
-                                else KeyInputs(keys)),
-                        faults=FaultPlan.from_specs(args.inject))
+                                else KeyInputs(keys, idle_extra='n = 건너뜀, q = 끝내기')),
+                        faults=FaultPlan.from_specs(args.inject),
+                        stop_requested=None if virtual else (lambda state=state, cyc=cyc: idle_skip(cyc, keys, state)))
                     return cyc['drv']
                 start = None
             elif virtual:
