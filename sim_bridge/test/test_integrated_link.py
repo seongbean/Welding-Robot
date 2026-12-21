@@ -186,3 +186,40 @@ def test_integrated_full_cycle(tmp_path, monkeypatch, operator):
     assert summ['episodes'][0]['sensor']['sensor'] == 'render'
     if not auto:
         assert summ['evidence_no_fault']['section_lost_s_max'] < 0.2
+
+
+@pytest.mark.parametrize('key,result', [('n', 'stopped'), ('x', 'fault:estop'), ('q', 'stopped')])
+def test_human_cycle_ends_before_weld(tmp_path, monkeypatch, key, result):
+    """사람 세션 --full-cycle: 시작 전 대기에서 n(건너뜀)·x(비상정지)·q(끝내기)로 끝나도 실행기가 죽지 않는다
+    (용접 단계가 없는 기록이라 개입 통계에서 clutch 필드가 없어 KeyError로 남은 시나리오가 모두 멈췄음)."""
+    from expert_to_sim import build_stepper
+    path, _ = short_scenario(tmp_path)
+    scn_dir = os.path.dirname(path)
+    cam, _ = small_cam(tmp_path)
+    depth = tmp_path / 'depth'
+    stepper = build_stepper(os.path.join(HERE, 'follower_test_arm.yaml'), os.path.join(HERE, 'test_arm.urdf'))
+
+    class IdleKeys(CycleKeys):
+        START = [key]
+
+    monkeypatch.setattr(shared_to_sim, 'Keys', IdleKeys)
+    rx = IntegratedReceiver(('127.0.0.1', 19898), ('127.0.0.1', 19899), str(depth), cam, stepper.kin)
+    rx.start()
+    out = tmp_path / 'out'
+    argv = ['--policy', 'rule', '--scenarios', scn_dir, '--split', 'all', '--out', str(out), '--follower-urdf',
+            os.path.join(HERE, 'test_arm.urdf'), '--follower-config', os.path.join(HERE, 'follower_test_arm.yaml'),
+            f'--home-q={HOME}', '--send', '127.0.0.1:19898', '--listen', '127.0.0.1:19899', '--max-time', '60',
+            '--full-cycle', '--seam-path', 'capture', '--seam-captures', str(depth), '--seam-wait', '30',
+            '--mock', '--mock-amp', '0.1']
+    try:
+        assert shared_to_sim.main(argv) == 0
+    finally:
+        rx.stop = True
+        rx.join(2)
+        rx.sock.close()
+    files = sorted(out.glob('*.npz'))
+    assert len(files) == 1 and files[0].name.endswith('.failed.npz'), files
+    rec, _, meta = load_episode(str(files[0]))
+    assert meta['result'] == result and meta['cycle']['result'] == result
+    assert set(rec['phase'].astype(str)) <= {'idle', 'fault'}
+    assert json.loads((out / 'interventions.json').read_text(encoding='utf-8'))['n'] == 0

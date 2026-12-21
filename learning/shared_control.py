@@ -294,8 +294,10 @@ def weld_phase_rows(rows: dict) -> dict:
 
 def intervention_stats(rows: dict) -> dict:
     """공유 제어 기록 하나의 개입 요약: 클러치 횟수·시간 비율, 초기화 횟수, 사람 보정 최대·RMS, 보정이 남은 비율.
-    전체 사이클 기록은 용접 단계 행만 본다."""
+    전체 사이클 기록은 용접 단계 행만 본다. 용접 전에 끝난 기록(대기 중 비상정지·건너뜀)은 사람 필드가 없어 모두 0."""
     rows = weld_phase_rows(rows)
+    if 'clutch' not in rows or 'human_c' not in rows:
+        rows = {'clutch': np.zeros(0, bool), 'human_c': np.zeros((0, len(HUMAN_AXES))), 'reset_event': np.zeros(0, bool)}
     clutch = np.asarray(rows['clutch']).astype(bool)
     h = np.asarray(rows['human_c'], dtype=float)
     on = np.flatnonzero(clutch[1:] & ~clutch[:-1]) + 1

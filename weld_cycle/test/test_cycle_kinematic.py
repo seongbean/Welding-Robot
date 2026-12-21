@@ -274,3 +274,34 @@ def test_joint_stop_before_part_goes_home(scn):
     stage = rows['cycle_stage'].astype(str)
     assert 'lift' not in set(stage) and 'above' not in set(stage)
     assert np.abs(q_end - q_home).max() < 1e-9
+
+
+def test_wait_before_trigger_not_in_time_limit(scn):
+    """사람이 s를 늦게 눌러도 시작 전 대기 시간은 사이클 시간 한도(t_max)에 들어가지 않는다 (Isaac 사람 세션에서 대기만 하다 timeout)."""
+    from weld_cycle.driver import CycleDriver
+    from weld_cycle.run_kinematic import make_weld
+
+    class Late:
+        def __call__(self, ctx):
+            return {'trigger': ctx['t'] >= 20.0}
+
+    model = PartErrorModel(scn)
+    drv = CycleDriver(model, make_weld('expert', None, model, 0), inputs=Late())
+    drv.t_max = 15.0 + drv.t_max - 300.0     # 대기(20 s)보다 짧고 사이클 자체보다는 긴 한도
+    T = drv.T_park.copy()
+    while not drv.done:
+        T = drv.step(0.01, T)['T_target']
+    assert drv.result == 'done' and drv.t_wait == pytest.approx(20.0, abs=0.05)
+
+
+def test_estop_while_idle_is_fault_result(scn):
+    """시작 전 대기에서 비상정지: 끝난 사이클은 없지만 결과는 timeout이 아니라 fault:estop."""
+    from weld_cycle.driver import CycleDriver
+    from weld_cycle.run_kinematic import make_weld
+
+    model = PartErrorModel(scn)
+    drv = CycleDriver(model, make_weld('expert', None, model, 0), inputs=lambda ctx: {'estop': ctx['t'] >= 1.0})
+    T = drv.T_park.copy()
+    while not drv.done:
+        T = drv.step(0.01, T)['T_target']
+    assert drv.result == 'fault:estop' and drv.sm.cycles == 0
