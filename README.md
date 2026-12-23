@@ -8,7 +8,7 @@
 | 폴더 | 내용 |
 | --- | --- |
 | [`weld_teleop/`](weld_teleop/README.md) | ROS2 텔레오퍼레이션 패키지: 리더 암(SO-101/102) → opti3 팔로워, 역기구학과 안전 |
-| [`sim_bridge/`](sim_bridge/README.md) | Isaac Sim 연결: 수신기, 리더·전문가 송신기, 시나리오 묶음 실행(`run_batch.py`), 모델 실행기(`policy_to_sim.py`), 공유 제어 실행기(`shared_to_sim.py`) |
+| [`sim_bridge/`](sim_bridge/README.md) | Isaac Sim 연결: 수신기, 리더·전문가 송신기, 시나리오 묶음 실행(`run_batch.py`), 모델 실행기(`policy_to_sim.py`), 공유 제어 실행기(`shared_to_sim.py`), 기록 재생(`replay_in_isaac.py`) |
 | [`sim_errors/`](sim_errors/README.md) | 모재 오차 모델, 시나리오 생성, 규칙 전문가, 에피소드 기록·점검 |
 | [`seam_path/`](seam_path/README.md) | 이음매 경로 계산: 모재 CAD + 고정 depth 카메라 점군 → ICP → 경로 p(s)·이음매 좌표계·틈새 폭, ICP 잔차 대 학습 분포 비교. 모델 실행기는 `--seam-path`로 이 경로를 씀 |
 | [`weld_cycle/`](weld_cycle/README.md) | 용접 단계 전이 모듈: 시작 트리거 → 접근 → 아크 ON → 용접 → 크레이터 → 후퇴, 일시정지·재개, 하드 인터록, 가상 용접기, 운동학 전체 사이클 실행기 |

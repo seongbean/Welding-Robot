@@ -163,6 +163,27 @@ python sim_bridge\cycle_reach.py outputs\experiments\<실험>\batch --follower-u
 렌더 센서는 `--depth-period`마다 장이 오므로, 용접 단계 전이 모듈의 단면 분실(`seam_lost_s`)은 이음매 안을 본 새 장이 들어온 주기로만 판정한다
 (장 사이 주기는 직전 판정 유지, 기록 `section_valid`도 같음). 새 장이 `section_stale_s`(0.3 s) 동안 없으면 단면 없음으로 친다.
 
+## 8. 기록 재생: 경로와 보정 출력을 3D로 보기 (replay_in_isaac.py)
+
+에피소드 기록(.npz)을 Isaac 화면에서 다시 튼다. 실행기·receiver는 필요 없고 Isaac 파이썬으로 바로 실행한다.
+
+```bat
+C:\isaacsim\python.bat sim_bridge\replay_in_isaac.py outputs\experiments\<실험>\runs\<모델>\shared_none [--only butt] [--gain 10] [--speed 2] [--tack-shape ellipsoid]
+```
+
+- 기록의 시나리오(Isaac 배치, 실제로 쓴 추정 경로)로 모재를 놓고, 관절 실측(`q_meas`)으로 로봇을 움직이며 선을 그린다.
+  빨강 = 실제 이음매, 파랑 = 추정 경로, 초록 = 경로 오차 보정 모델 출력, 주황 = + 잔차 모델 출력, 자홍 = 최종
+  (공유 제어 보정까지 더하고 한도를 적용한 합계), 흰색 = 실측 토치(위빙·토치 높이 뺌). 지금 위치에는 파랑 → 초록 → 주황 → 자홍을
+  잇는 굵은 짧은 선(보정 벡터)이 있다.
+- 오차·보정이 0.1~5 mm라 `--gain`(기본 10)배로 추정 경로 기준 좌우·높이 차이를 키워 그린다 (추정 경로·모재·로봇은 실제 크기).
+- 값 패널 창 "Replay corrections"과 콘솔에 지금 행의 축별 값 [mm, mm, deg, deg]: 정답, 경로 오차 보정 모델, 잔차 모델, 공유 제어,
+  잔차+공유(한도 후), 최종. 패널 글은 Kit 기본 글꼴에 한글이 없어 영어다.
+- Isaac 창의 Pause로 재생을 멈춘다. 기록 사이 `--hold`초(기본 3), 마지막 장면은 창을 닫을 때까지 둔다 (`--loop`, `--exit-at-end`).
+- 리더 암 없이 경로 오차 보정 모델 + 잔차 모델만으로 기록을 만들려면 `shared_to_sim.py --operator none --residual <residual.pt>
+  --cam-bias 0,0.5,1,0` (공유 제어 칸은 기록에 남고 0). 잔차 모델은 손목 카메라 보정 오차를 고치도록 학습해서 `--cam-bias`를 같이 준다.
+- 선 계산은 `sim_bridge/replay_paths.py` (numpy, 시험 `sim_bridge/test/test_replay_paths.py`). 재생은 depth 카메라를 쓰지 않으므로
+  선이 센서에 찍히는 문제가 없다. 실행 중 receiver 화면의 빨강·파랑 선은 depth 카메라를 켜면(`--exp`/`--depth-out`) 실행 내내 숨겨진다.
+
 ## 확인 안 된 것
 
 - `opti3.urdf` 경로: indy-ros2-jazzy 안의 실제 위치로 바꿔 쓴다(xacro만 있으면 알려 줄 것).
