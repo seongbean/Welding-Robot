@@ -14,8 +14,8 @@ outputs/
 │   ├── episodes/                     운동학 에피소드 .npz + batch_report.json (run_batch.py --kinematic)
 │   ├── episodes_isaac/<시편군>/       Isaac 에피소드 .npz + batch_report.json (run_batch.py)
 │   ├── data/                         frames.npz, splits.json, lerobot/ (learning.to_lerobot)
-│   ├── runs/<정책>/                  policy.pt, train_log.json, eval.json (learning.train_bc, evaluate)
-│   │   ├── isaac/, shared/           Isaac 정책 실행·공유 제어 기록 (sim_bridge/policy_to_sim.py, shared_to_sim.py)
+│   ├── runs/<모델>/                  policy.pt, train_log.json, eval.json (learning.train_bc, evaluate)
+│   │   ├── isaac/, shared/           Isaac 모델 실행·공유 제어 기록 (sim_bridge/policy_to_sim.py, shared_to_sim.py)
 │   │   ├── shared_kin/               운동학 공유 제어 기록, eval_shared.json (learning.shared_kinematic)
 │   │   ├── cycle_kin/                운동학 전체 사이클 기록, cycle_report.json (weld_cycle.run_kinematic)
 │   │   └── shared_cycle/             Isaac 공유 제어 전체 사이클 기록 (shared_to_sim.py --full-cycle)
@@ -23,7 +23,7 @@ outputs/
 │   ├── icp/                          icp_report.* (seam_path.compare), pair_report.* (seam_path.compare_synth)
 │   ├── depth/                        렌더 depth wrist/·fixed/ .npz, compare.json (receiver --depth-out, sim_errors.compare_depth)
 │   └── report.md                     표 (learning.run_experiment)
-├── ci/<GitHub 실행 ID>/<정책>/        내려받은 실험 워크플로 결과 (eval.json, train_log.json)
+├── ci/<GitHub 실행 ID>/<모델>/        내려받은 실험 워크플로 결과 (eval.json, train_log.json)
 └── scratch/                          단독 시나리오·디버그. 지워도 되는 것
 ```
 
@@ -52,8 +52,8 @@ python -m learning.run_experiment --exp $E --jobs 8                         # �
 
 - `run_batch.py --exp`: 시나리오 폴더 기본값은 `batch/`. 출력은 `--kinematic`이면 `episodes/`, `--reach-only`면
   `reach/`, Isaac이면 `episodes_isaac/<--group>/`(기본 `all`).
-- `train_bc --exp`는 `--run <정책 이름>`이 있어야 출력 폴더를 정합니다.
-- `evaluate --exp`에서 경로가 아닌 정책 이름(`mlp_all`)은 `runs/<이름>/policy.pt`, 규칙 기준선(`rule`)은 `runs/rule/`.
+- `train_bc --exp`는 `--run <모델 이름>`이 있어야 출력 폴더를 정합니다.
+- `evaluate --exp`에서 경로가 아닌 모델 이름(`mlp_all`)은 `runs/<이름>/policy.pt`, 규칙 기준선(`rule`)은 `runs/rule/`.
 - `run_experiment --exp`는 하위 단계에도 `--exp`를 넘겨 같은 manifest에 기록합니다.
 - `isaac_opti3_receiver.py --exp`는 렌더 depth 기록(`depth/`)에만 쓰고, `compare_depth --exp`는 `depth/`와 `episodes_isaac/`을 읽습니다.
 
@@ -64,7 +64,7 @@ python -m learning.run_experiment --exp $E --jobs 8                         # �
 | 코드, 테스트, config yaml, 워크플로, 문서 | git |
 | 실험 결론(표, 실행 링크) | git, `docs/experiments/` |
 | 로봇·장면 자산 (`weld_teleop/urdf/so102.urdf`, `assets/isaac/opti3_welding_scene/`) | git |
-| 대표 정책 `policy.pt` | GitHub Release 첨부 |
+| 대표 모델 `policy.pt` | GitHub Release 첨부 |
 | 시나리오, 에피소드, 데이터셋, 일반 runs | `outputs/` (gitignore) |
 
 ## 기본 출력

@@ -1,12 +1,12 @@
 # 이음매 경로 계산 (seam_path)
 
 모재 CAD + 셀 고정 depth 카메라 점군 → ICP → 이음매 경로 p(s)·이음매 좌표계·틈새 폭을 내는 독립 모듈입니다
-([아키텍처](../docs/architecture.md) "상위 층: 이음매 경로는 계산한다"). numpy만 씁니다.
+([아키텍처](../docs/architecture.md) "상위 층: 이음매 경로 계산"). numpy만 씁니다.
 
 학습 데이터(`sim_errors`)는 기본으로 실제 경로에 ICP 잔차를 분포에서 뽑아 추정 경로를 만들고, 이 모듈은 그 분포가 맞는지 재는 데
 씁니다 (`compare.py`, [실험 20261204-seam-icp](../docs/experiments/20261204-seam-icp.md)). 선택으로 `fill_icp.py`가 묶음 시나리오의
 ICP 잔차를 이 모듈로 실제 계산한 값으로 바꿉니다 ([실험 20261216-icp-fill](../docs/experiments/20261216-icp-fill.md)).
-정책 실행기는 `--seam-path`를 주면 에피소드마다 이 모듈로 추정 경로를 계산해 씁니다 (`runtime.py`, 아래 "정책 실행기에 연결",
+모델 실행기는 `--seam-path`를 주면 에피소드마다 이 모듈로 추정 경로를 계산해 씁니다 (`runtime.py`, 아래 "모델 실행기에 연결",
 [실험 20261217-seam-runtime](../docs/experiments/20261217-seam-runtime.md)). 기본은 예전처럼 시나리오의 잔차입니다.
 
 | 파일 | 하는 일 |
@@ -18,7 +18,7 @@ ICP 잔차를 이 모듈로 실제 계산한 값으로 바꿉니다 ([실험 202
 | `io.py` | 캡처 파일(.npz) 형식. Isaac 렌더 캡처(렌더 depth 비교 작업의 고정 카메라)와 같은 키 |
 | `fill_icp.py` | 묶음 시나리오마다 합성 고정 카메라 점군 → ICP → 잔차를 `scn['icp']`에 씀 (선택 단계, 뽑았던 값은 `icp_fill.sampled`) |
 | `compare.py` | 캡처 여러 개에 ICP를 돌려 잔차를 학습 분포(config `icp_xyz_mm`·`icp_rot_deg`)와 같은 지표로 비교, `icp_report.md` |
-| `runtime.py` | 정책 실행기의 `--seam-path`: 에피소드 시작 전에 고정 카메라 캡처(합성 또는 Isaac 렌더) → ICP → 강체 경로를 추정 경로로 (`scn['icp']`를 바꾸고 원래 값은 `scn['seam_path']`) |
+| `runtime.py` | 모델 실행기의 `--seam-path`: 에피소드 시작 전에 고정 카메라 캡처(합성 또는 Isaac 렌더) → ICP → 강체 경로를 추정 경로로 (`scn['icp']`를 바꾸고 원래 값은 `scn['seam_path']`) |
 | `compare_synth.py` | 렌더(Isaac) 캡처마다 같은 시나리오 합성 캡처(노이즈 없음·있음)를 만들어 ICP 결과를 짝지어 비교, `pair_report.md` ([실험 20261217-render-icp](../docs/experiments/20261217-render-icp.md)) |
 | `config/cell_camera.yaml` | 합성 카메라 배치·내부 값·노이즈 (모두 가정치) |
 
@@ -67,10 +67,10 @@ python sim_bridge/run_batch.py --exp $E --kinematic --jobs 4
 - 시나리오에 `icp_fill`이 붙습니다: `sampled`(뽑았던 잔차), `icp`(rmse, 수렴, 고정한 방향 수), `metrics`·`metrics_sampled`(compare.py 지표).
 - 잔차는 모재 좌표계 값이라 run_batch의 자동 배치 뒤에도 그대로 맞습니다. 노이즈는 `config/cell_camera.yaml` 가정치입니다.
 
-## 정책 실행기에 연결 (--seam-path)
+## 모델 실행기에 연결 (--seam-path)
 
-정책 실행기는 기본으로 추정 경로를 시나리오에서 만듭니다: p_est(s) = T_place · `scn['icp']` · p_nom(s). `--seam-path`를 주면 에피소드를
-시작하기 전에(구동기를 만들기 전에) 고정 카메라 캡처로 `estimate_seam`을 돌려 그 강체 경로를 추정 경로로 씁니다. 정책 관측과 행동은
+모델 실행기는 기본으로 추정 경로를 시나리오에서 만듭니다: p_est(s) = T_place · `scn['icp']` · p_nom(s). `--seam-path`를 주면 에피소드를
+시작하기 전에(구동기를 만들기 전에) 고정 카메라 캡처로 `estimate_seam`을 돌려 그 강체 경로를 추정 경로로 씁니다. 모델 관측과 행동은
 그대로이고(단면은 추정 경로 좌표계), 바뀌는 것은 T_est 하나입니다. 모재 좌표계 잔차 inv(T_place) · T_icp를 `scn['icp']`에 써서,
 기록에 저장되는 시나리오로 다시 계산하는 정답·오차도 같은 경로를 씁니다. 원래 잔차·ICP 요약·실제 배치 대비 잔차 지표·잰 틈새는 `scn['seam_path']`.
 

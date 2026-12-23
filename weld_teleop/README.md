@@ -19,9 +19,9 @@ SO-101(개조형) 리더 → Neuromeka Indy opti3 팔로워, **엔드이펙터(T
 | 노드 | 역할 | 리더 축 수 변경 시 |
 |---|---|---|
 | leader_state_node | 서보 읽기 → 관절각(rad) | config만 수정 (ID, offset, sign) |
-| leader_fk_node | URDF FK → 리더 TCP 포즈 | config만 수정 (URDF, joint_names) |
+| leader_fk_node | URDF 정기구학 → 리더 TCP 포즈 | config만 수정 (URDF, joint_names) |
 | ee_mapping_node | 클러치·상대 매핑·스케일·속도 제한·작업공간 제한 | `orientation_mode`만 확인 |
-| follower_ik_node | opti3 DLS IK → 관절 명령 | 변경 없음 |
+| follower_ik_node | opti3 DLS 역기구학 → 관절 명령 | 변경 없음 |
 
 리더 축 수(5관절/6관절)는 `config/leader_so101_*.yaml` 프로필로 분리되어 있고, 코드는 공통입니다.
 
@@ -57,7 +57,7 @@ ros2 topic pub /teleop/clutch std_msgs/msg/Bool "{data: true}" --once
 
 ## 테스트
 
-ROS 없이 기구학(FK/IK)과 EE 매핑 계산을 검증합니다. GitHub Actions에서 푸시·PR마다 자동 실행됩니다.
+ROS 없이 기구학(정기구학/역기구학)과 EE 매핑 계산을 검증합니다. GitHub Actions에서 푸시·PR마다 자동 실행됩니다.
 
 ```bash
 pip install pin numpy pytest

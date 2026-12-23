@@ -1,6 +1,6 @@
 # 모재 오차 시뮬레이션 (sim_errors)
 
-Isaac Sim에서 모재 오차를 용접 전·중·후로 나눠 분포로 주입하고, 실제 경로를 아는 규칙 전문가가 에피소드를 만들며 매 주기 정답(보정값)을 기록한다. 설계 근거와 범위는 Claude Doc "모재 오차 모델링 계획"에 있다.
+Isaac Sim에서 모재 오차를 용접 전 오차와 용접 중 오차로 나눠 분포로 주입하고(다층 용접이면 이번 패스의 잔류 변형을 다음 패스의 용접 전 형상으로 넘김), 실제 경로를 아는 규칙 전문가가 에피소드를 만들며 매 주기 정답(보정값)을 기록한다. 설계 근거와 범위는 Claude Doc "모재 오차 모델링 계획"에 있다.
 
 | 파일 | 하는 일 |
 | --- | --- |
@@ -10,15 +10,15 @@ Isaac Sim에서 모재 오차를 용접 전·중·후로 나눠 분포로 주입
 | `depth_camera.py` | 손목·고정 depth 카메라 가정값(D405급·D435급), 장착 자세, depth ↔ 점군, 기록 파일 형식 (numpy만, Isaac 파이썬에서도 import) |
 | `depth_section.py` | 렌더 depth 점군 → 단면(계산 단면과 같은 평면 맞춤), numpy 광선 추적(시험·기준용) |
 | `compare_depth.py` | 렌더 depth 단면 vs 계산 단면 비교 (`python -m sim_errors.compare_depth`), Isaac 없는 합성 기록 |
-| `wrist_sensing.py` | 렌더 손목 depth를 정책 관측(단면)으로 쓰는 센서: Isaac 실시간 파일(`--sensor render`), numpy 광선 추적(`--sensor raycast`), 최종 검증용 ([docs/final-validation.md](../docs/final-validation.md)) |
+| `wrist_sensing.py` | 렌더 손목 depth를 모델 관측(단면)으로 쓰는 센서: Isaac 실시간 파일(`--sensor render`), numpy 광선 추적(`--sensor raycast`), 최종 검증용 ([docs/final-validation.md](../docs/final-validation.md)) |
 | `expert.py` | 규칙 전문가: 접근 → 하강 → 용접(위빙) → 후퇴 토치 목표와 정답. 용접 구간만 모드, 직선 모드, 시작 어긋남, 실행 섭동 |
 | `make_scenarios.py` | 시나리오 JSON N개 생성과 정답 크기 분포 요약, 오차별 단독 검증 시나리오(`--single`), 학습용 묶음(`--batch`), 최종 검증 묶음(`--batch --holdout`, `--range-scale`) |
 | `episode.py` | 기록(.npz) 저장 공통 부분, Isaac 없이 도는 운동학 에피소드(완벽 추종 가정) |
 | `check_episode.py` | 에피소드 기록(.npz) 점검 8항목과 그래프 |
-| `../sim_bridge/expert_to_sim.py` | 규칙 전문가 → opti3 IK → Isaac Sim, 에피소드 하나 기록(.npz) |
+| `../sim_bridge/expert_to_sim.py` | 규칙 전문가 → opti3 역기구학 → Isaac Sim, 에피소드 하나 기록(.npz) |
 | `../sim_bridge/run_batch.py` | 묶음 일괄 실행, 에피소드별 자동 점검, 묶음 통계(`batch_report.json`) |
 | `../sim_bridge/isaac_opti3_receiver.py` | Isaac Sim에 모재를 만들고 아크 진행도에 맞춰 변형을 그림. 패킷으로 시나리오 교체·바로 놓기 |
-| `../learning/` | 묶음 → LeRobotDataset 변환, MLP/GRU 행동 복제, 보정 0 대비 평가 ([learning/README.md](../learning/README.md)) |
+| `../learning/` | 묶음 → LeRobotDataset 변환, MLP 행동 복제, 보정 0 대비 평가 ([learning/README.md](../learning/README.md)) |
 
 ## 실행 순서
 
@@ -34,7 +34,7 @@ Isaac Sim에서 모재 오차를 용접 전·중·후로 나눠 분포로 주입
    ```bat
    python sim_bridge\expert_to_sim.py --scenario outputs\scratch\scenarios\part0000_pass0.json --follower-urdf C:\workspace\indy-ros2-jazzy\indy_description\urdf_files\opti3.urdf
    ```
-   시작 자세의 토치 팁 근처에 모재를 자동 배치하고, 이음매 전체에 IK가 닿는지 확인한 뒤 시작한다. 끝나면 `outputs/scratch/episodes/part0000_pass0.npz`에 기록한다(`--out`으로 바꿈).
+   시작 자세의 토치 팁 근처에 모재를 자동 배치하고, 이음매 전체에 역기구학이 닿는지 확인한 뒤 시작한다. 끝나면 `outputs/scratch/episodes/part0000_pass0.npz`에 기록한다(`--out`으로 바꿈).
 
 5. 기록 점검: `python -m sim_errors.check_episode outputs\scratch\episodes\part0000_pass0.npz` (그래프는 `conda install matplotlib` 후 같은 폴더에 .png)
 
@@ -45,7 +45,7 @@ Isaac Sim 화면에서 빨간 선이 실제 이음매, 파란 선이 추정 경�
 에피소드 생성 사양의 묶음(깨끗함 30, 단독 65(코너 필릿 70), 혼합 205, 가혹 30)을 만든다. 모든 에피소드는 용접 구간만 담고,
 로봇을 이음매 시작점 + 시작 어긋남(좌우·높이 ±2 mm, 작업각·진행각 ±2°) 자세에 바로 놓고 시작한다.
 직선/위빙 모드는 에피소드 시작 때 정해 끝까지 고정하고 묶음마다 반반이다(직선 = 위빙 0, 속도 규칙만).
-혼합 묶음의 절반에는 실행 섭동(좌우·높이 σ 0.5 mm, 각도 σ 1°, 0.5–2초 반 코사인)을 넣고 정답은 섭동 없는 값으로 둔다. 토치 자세를 정책 입력에서 뺀 뒤로는 섭동이 정책 관측을 바꾸지 않아 학습 효과가 없다([수량·섭동 비교](../docs/experiments/20261118-t-quantity-perturb.md)). Isaac 추종 상태를 다양하게 하려고 그대로 둔다.
+혼합 묶음의 절반에는 실행 섭동(좌우·높이 σ 0.5 mm, 각도 σ 1°, 0.5–2초 반 코사인)을 넣고 정답은 섭동 없는 값으로 둔다. 토치 자세를 모델 입력에서 뺀 뒤로는 섭동이 모델 관측을 바꾸지 않아 학습 효과가 없다([수량·섭동 비교](../docs/experiments/20261118-t-quantity-perturb.md)). Isaac 추종 상태를 다양하게 하려고 그대로 둔다.
 개수·비율·어긋남·섭동은 `config/part_errors.yaml`의 `episode` 섹션.
 
 실험 ID 하나(예: `20261201-t-small`)로 모든 단계를 `outputs/experiments/<ID>/` 아래에 둔다 ([산출물 규약](../docs/outputs.md)).
@@ -63,16 +63,16 @@ Isaac Sim 화면에서 빨간 선이 실제 이음매, 파란 선이 추정 경�
    점검에 실패한 에피소드는 보고서에 이유가 남고 학습 변환에서 빠진다. 끝나지 않은 실행은 `*.failed.npz`.
 4. Isaac 없이 흐름만 시험: `python sim_bridge/run_batch.py --exp 20261201-t-small --kinematic --jobs 4` (→ `episodes/`)
 5. Isaac을 띄우기 전 도달 점검: `python sim_bridge\run_batch.py --exp 20261201-t-small --reach-only --follower-urdf ...\opti3.urdf` (→ `reach/`)
-   시나리오마다 자동 배치 후 이음매 41점과 시작 자세의 opti3 IK만 풀어 본다(Isaac 불필요, 수백 개에 몇 분).
-   최대 IK 오차, 이웃 점 사이 관절 최대 변화(0.3 rad 이상이면 손목 뒤집힘으로 실패), 리밋 여유, 시편군별 관절 범위를
+   시나리오마다 자동 배치 후 이음매 41점과 시작 자세의 opti3 역기구학만 풀어 본다(Isaac 불필요, 수백 개에 몇 분).
+   최대 역기구학 오차, 이웃 점 사이 관절 최대 변화(0.3 rad 이상이면 손목 뒤집힘으로 실패), 리밋 여유, 시편군별 관절 범위를
    찍고 `reach\reach_report.json`에 남긴다. 여기서 실패한 시나리오는 Isaac에서도 `reach`로 끝난다.
-   시작 자세는 실제 실행과 같은 방법으로 고른다: 이음매 시작점 IK를 시드 41개로 풀고, 이음매를 따라갔을 때 관절 변화가 0.2 rad 미만인
+   시작 자세는 실제 실행과 같은 방법으로 고른다: 이음매 시작점 역기구학을 시드 41개로 풀고, 이음매를 따라갔을 때 관절 변화가 0.2 rad 미만인
    해 중 시작 자세에 가장 가까운 것 (`expert_to_sim.seam_path_q`). Isaac 배치는 `expert.isaac_nominal` = 자동 배치 + 시편군별 `ISAAC_SHIFT`.
    필릿은 토치가 45° 기울어 팁 바로 아래에 두면 플랜지가 베이스 축 근처(어깨 특이점)에 와서, +X 0.2 m, -Z 0.05 m 옮긴다
    (실제 opti3.urdf로 네 군 1/5 묶음 268개 모두 통과, 41점 사이 관절 최대 변화 T 0.10, 코너 0.10, V홈 0.04, 파이프 0.14 rad).
 
 receiver 쪽 동작: 패킷의 `scene.scenario`가 바뀌면 모재를 다시 만들고, `reset_q`가 오면 로봇을 그 관절 자세로 순간 이동시킨다.
-답장의 시뮬 시각(`t`)으로 전문가를 한 주기씩 진행하므로, Isaac이 멈추면 전문가도 멈춘다(single_place에서 0.34초 끊김으로 생긴
+답장의 시뮬레이션 시각(`t`)으로 전문가를 한 주기씩 진행하므로, Isaac이 멈추면 전문가도 멈춘다(single_place에서 0.34초 끊김으로 생긴
 4.8 mm 오차 원인). `--lockstep`이면 receiver가 전문가의 응답을 받은 뒤 다음 물리 스텝을 밟아, `--headless`와 같이 쓸 때
 실시간보다 빠르다. 물리 주기는 `--physics-hz`(기본 60, 이전과 같음)이고 전문가 주기도 같아진다.
 
@@ -110,7 +110,7 @@ poscoenc 시편의 선택 V홈은 아직 넣지 않았다. 여러 군 에피소�
   틈새 노이즈(σ 0.1 mm)가 여기서 높이 노이즈 약 0.09 mm가 된다(필릿은 0.04 mm).
 - 단차 h가 있으면 두 개선 면 교선이 옆으로 밀려 좌우가 `-h·tan(개선각)/2`(단차 1 mm면 0.29 mm) 틀어진다. 그래서 센서가 홈 양옆
   판 윗면(홈 위 모서리에서 바깥으로 15 mm)의 점 높이 평균 차로 단차를 재서 되돌린다. 처음에는 이 보정이 없었는데, 그러면 V홈 데이터에서
-  잰 좌우와 정답 좌우가 정책이 모르는 값만큼 어긋나 공용 MLP의 필릿 좌우까지 나빠졌다(T 0.16 → 0.21 mm). 단차를 끈 대조 실험에서
+  잰 좌우와 정답 좌우가 모델이 모르는 값만큼 어긋나 공용 MLP의 필릿 좌우까지 나빠졌다(T 0.16 → 0.21 mm). 단차를 끈 대조 실험에서
   원래대로 돌아와 원인을 확인했다([맞대기 V홈 한 바퀴](../docs/experiments/20261119-butt-v.md)).
 - 다층(채움·덮개 패스)의 목표 높이 변화는 다루지 않는다. 루트 패스만이다.
 
@@ -127,7 +127,7 @@ poscoenc 시편의 선택 V홈은 아직 넣지 않았다. 여러 군 에피소�
 - 노이즈 없는 단면 측정이 정답과 같은지 네 군을 같은 방법(혼합 40개 × 용접 중 12점 + 시작 구간 스캔 7점)으로 봤다. 파이프 최대 차이
   좌우 0.035, 높이 0.036 mm, 작업각 0.015°, 진행각 0.025°로 다른 군(0.03–0.05 mm, 진행각 0.08–0.14°)과 같은 수준이고 평균 치우침은 0이다(`test/test_pipe.py`).
 - Isaac 장면은 관 둘레 전체 메시를 만든다(용접 구간 밖은 오차를 양 끝 값으로). `expert_to_sim.py` 자동 배치는 호의 가운데(꼭대기)를 토치 아래에 둔다.
-  Isaac 물리 실행(추종, IK 도달 범위)은 네 군 모두 확인했다 (아래 "Isaac 물리 검증 (코너·V홈·파이프)").
+  Isaac 물리 실행(추종, 역기구학 도달 범위)은 네 군 모두 확인했다 (아래 "Isaac 물리 검증 (코너·V홈·파이프)").
 
 ### Isaac 물리 검증 (코너·V홈·파이프)
 
@@ -143,32 +143,32 @@ poscoenc 시편의 선택 V홈은 아직 넣지 않았다. 여러 군 에피소�
    (`corner_` → `--group corner`, `butt_` → `--group butt`도 같게). 군마다 `episodes_isaac\<군>\batch_report.json`.
    T 필릿 1/5 묶음은 같은 실험의 `batch_t/`에 있다: `python sim_bridge\run_batch.py outputs\experiments\20261124-isaac-4fam\batch_t --exp 20261124-isaac-4fam --group t --follower-urdf ...`
 
-판정 기준은 T 필릿 Isaac 실행(66개 모두 통과, 추종 95% 약 0.55 mm)과 같다: 모두 통과, 추종 95% 2 mm 미만, IK 경고 비율, 용접 시간.
+판정 기준은 T 필릿 Isaac 실행(66개 모두 통과, 추종 95% 약 0.55 mm)과 같다: 모두 통과, 추종 95% 2 mm 미만, 역기구학 경고 비율, 용접 시간.
 
 결과 (2026-11-25, 사용자 PC, `--headless --lockstep`, 필릿 배치 수정 후):
 
-| 시편군 | 통과 | 주의 | IK 경고 | 추종 95% mm (중앙 / 최대) | 용접 시간 s (평균) |
+| 시편군 | 통과 | 주의 | 역기구학 경고 | 추종 95% mm (중앙 / 최대) | 용접 시간 s (평균) |
 | --- | --- | --- | --- | --- | --- |
 | ㄱ자 코너 필릿 | 67/67 | 0 | 0% | 0.38 / 0.83 | 67 |
 | 맞대기 V홈 | 67/67 | 0 | 0% | 0.33 / 0.70 | 81 |
 | 파이프 원주 | 68/68 | 0 | 0% | 0.41 / 0.71 | 81 |
 
 세 군 모두 T 필릿(약 0.55 mm)보다 낮거나 같은 추종 오차로 통과했다. 강도별로는 가혹 묶음이 조금 크다(중앙 0.41–0.48 mm).
-추종 오차는 URDF FK로 재므로 Isaac 장면 토치 팁이 URDF와 다르면 여기서 드러나지 않는다. 화면 확인은 Isaac 정책 실행기에서 했다(장면 프레임 = URDF, 뚫음 없음, [20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)).
+추종 오차는 URDF 정기구학으로 재므로 Isaac 장면 토치 팁이 URDF와 다르면 여기서 드러나지 않는다. 화면 확인은 Isaac 모델 실행기에서 했다(장면 프레임 = URDF, 뚫음 없음, [20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)).
 
 ## 단면 센서 모델 (평면 맞춤)
 
 토치 앞 30 mm에서 카메라가 보는 작은 패치(이음매 방향 10 mm, 판마다 뿌리에서 15 mm, 1 mm 간격)의 두 판 면 위 점을 실제 변형된 모재에서 뽑고, 점마다 노이즈(σ 0.2 mm)와 측정 구멍(10%)을 넣은 뒤 판마다 평면을 맞춘다. 두 평면의 교선이 뿌리선이고, 그 위치가 좌우·높이, 두 평면이 만드는 이음매 좌표계(x = 교선, z = 법선 이등분)의 회전이 작업각·진행각 측정이다. 틈새 폭은 정답 + 노이즈(σ 0.1 mm). 패치 전체 실패는 5%. 설정은 `config/part_errors.yaml`의 `sensors`.
 
-작업각(이음매 축 둘레 회전)은 뿌리 위치를 바꾸지 않으므로 이 각도 측정 없이는 정책이 배울 수 없다. 기본 설정에서 측정 노이즈는 좌우·높이 약 0.04 mm, 작업각 약 0.15°, 진행각 약 0.3°.
+작업각(이음매 축 둘레 회전)은 뿌리 위치를 바꾸지 않으므로 이 각도 측정 없이는 모델이 배울 수 없다. 기본 설정에서 측정 노이즈는 좌우·높이 약 0.04 mm, 작업각 약 0.15°, 진행각 약 0.3°.
 
 **용접 전 시작 구간 스캔 (`prescan_mm`, 기본 30):** 단면은 토치 앞 30 mm에서만 재므로 이음매 시작 30 mm는 용접 중에 한 번도 보이지 않는다. 첫 가접(s 0.02~0.08)이 이 구간에 있어 남은 높이 오차의 대부분이 여기서 나왔다([남은 높이 오차의 원인](../docs/experiments/20261118-t-start-zone.md)). 그래서 아크를 켜기 전에 손목 카메라로 시작 구간을 한 번 훑는다고 보고, `PartErrorModel.prescan()`이 s_arc = 0 상태의 단면을 0.5 mm 간격으로 같은 평면 맞춤 모델(노이즈·측정 실패 포함)로 잰다. 스캔은 시나리오만으로 정해지므로 에피소드 기록에는 없고, 변환(`learning.to_lerobot`)과 평가가 시나리오에서 다시 계산해 버퍼를 먼저 채운다. 이전 시나리오(설정에 `prescan`이 없음)는 스캔이 없고, `resense`로 지금 설정을 넣으면 생긴다.
 
 **손목 카메라 외부 보정 오차 (`sensors.cam_bias`, 기본 없음):** 카메라와 토치 사이 고정 변환이 조금 틀려 단면 측정이 늘
 같은 양만큼 치우친 경우다. 모든 측정(시작 구간 스캔 포함)의 좌우·높이·작업각·진행각에 같은 값을 더하고 틈새 폭은 그대로 둔다
 (이음매 좌표계의 고정 치우침으로 근사). 렌더 depth 점군 단면(`depth_section.py`)도 같은 `section_from_planes`에서 더하므로
-`compare_depth`의 렌더 − 계산 차이에는 나타나지 않는다. 셀·카메라에 붙은 오차라 모든 에피소드에 같게 넣는다. 기본 정책(base-v1)은 이 치우침을
-모르고 단면을 그대로 따라가므로, 잔차 모델이 배울 "기본 정책이 틀리는 오차"로 쓴다 ([docs/residual-imitation.md](../docs/residual-imitation.md),
+`compare_depth`의 렌더 − 계산 차이에는 나타나지 않는다. 셀·카메라에 붙은 오차라 모든 에피소드에 같게 넣는다. 경로 오차 보정 모델(base-v1)은 이 치우침을
+모르고 단면을 그대로 따라가므로, 잔차 모델이 배울 "경로 오차 보정 모델이 틀리는 오차"로 쓴다 ([docs/residual-imitation.md](../docs/residual-imitation.md),
 첫 잔차 실험은 높이 0.5 mm, 작업각 1°). 시나리오 생성 `--cam-bias 좌우,높이,작업각,진행각`(mm, mm, deg, deg)이나 운동학 공유 제어
 실행기 `learning.shared_kinematic --cam-bias`로 넣는다. 난수 순서는 바뀌지 않아 같은 시드의 시나리오에 치우침만 더해진다.
 
@@ -191,7 +191,7 @@ python sim_bridge\run_batch.py outputs\experiments\20261118-t-small\batch --out 
 3. 비교: `python -m sim_errors.compare_depth --exp <ID>` (`--numpy-render`: 같은 자세의 numpy 광선 추적과도 비교,
    `--stereo`/`--noise-mm`/`--dropout`: 노이즈를 넣어 봄) → `depth/compare.json`. Isaac 기록에는 `--follower-urdf <opti3.urdf>`를
    꼭 준다: 물리로 움직인 링크 자세가 USD에 바로 쓰이지 않아 Replicator `camera_params`의 손목 카메라 자세가 첫 장 자세에 멈춰
-   있으므로(depth 영상 자체는 움직인 카메라에서 렌더됨), 기록한 관절각의 FK × 장착 자세를 쓴다(`--pose auto`, 1 mm 넘게 다르면 FK)
+   있으므로(depth 영상 자체는 움직인 카메라에서 렌더됨), 기록한 관절각의 정기구학 × 장착 자세를 쓴다(`--pose auto`, 1 mm 넘게 다르면 정기구학)
    진단 `--lag-search N`: 렌더 영상이 기록 관절각보다 몇 물리 스텝 전 자세를 보여 주는지 찾는다(에피소드의 `q_meas`로 1~N 스텝 전 자세로도
    재 보고 면 오차가 가장 작은 스텝을 씀, 표에 "렌더가 보여 준 자세의 늦음"). receiver가 렌더 완료를 기다려 찍으면 모두 0이어야 한다.
    두 주 면 중 하나에 점이 20개 미만이거나 뿌리선이 추정 이음매에서 15 mm 넘게 떨어지면 그 장은 실패(`face_missing`/`bad_fit`)로 남긴다
@@ -209,11 +209,11 @@ Isaac 없이 흐름만: `python -m sim_errors.compare_depth outputs/scratch/dept
 numpy 광선 추적에 가접(receiver와 같은 모양)을 더하려면 `tack_triangles` (`shape='capsule'` 기본 | `'ellipsoid'` = receiver `--tack-shape ellipsoid`, 계산 모델 `tack_height`와 같은 모양).
 필릿에서 가접이 측정 위치의 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이라 틈새가 부풀어 보이므로, `measure`가 `gap_hidden`을 알려 `WristSensor`가 직전 틈새를 이어 씁니다.
 
-### 렌더 단면을 정책 관측으로 (최종 검증)
+### 렌더 단면을 모델 관측으로 (최종 검증)
 
-최종 검증은 Isaac에서 하므로 정책 관측도 렌더 영상에서 나와야 한다 ([docs/final-validation.md](../docs/final-validation.md)).
+최종 검증은 Isaac에서 하므로 모델 관측도 렌더 영상에서 나와야 한다 ([docs/final-validation.md](../docs/final-validation.md)).
 receiver를 `--exp <ID> --wrist-live --depth-period 0.1 --tack-shape ellipsoid`로 띄우면 손목 장마다 `depth/wrist_live/<seq % 8>.npz`를 바로 쓰고 답장에
-알린다. 정책 실행기(`policy_to_sim.py`, `shared_to_sim.py`)에 `--sensor render`를 주면 그 장을 찍은 순간 관절각의 FK × 장착 자세로
+알린다. 모델 실행기(`policy_to_sim.py`, `shared_to_sim.py`)에 `--sensor render`를 주면 그 장을 찍은 순간 관절각의 정기구학 × 장착 자세로
 점군을 만들어 위와 같은 단면 측정을 하고, 그 값(측정 위치 = 찍은 순간 실측 토치 기준)을 단면 버퍼에 넣는다. Isaac 없이 같은
 경로를 보려면 운동학 실행기 `python -m learning.shared_kinematic --sensor raycast --raycast-tack-shape ellipsoid` (numpy 광선 추적, 가접 포함, 토치 가림 없음).
 depth 노이즈는 `--render-noise-mm`, `--render-stereo`, `--render-dropout`. 시작 구간 스캔은 계산 단면 그대로다.
@@ -240,16 +240,16 @@ link0 기준, Replicator camera_params에서), `T_tcp_cam`, `azimuth`, `q`, `t`,
 
 | 항목 | 통과 조건 | 실패하면 |
 | --- | --- | --- |
-| 단계 순서 | approach → descend → weld → retract → 완료 (용접 구간만 담은 에피소드는 weld → 완료) | 중단됐거나 IK 실패로 멈춤 |
-| IK 상태 | 모든 주기 `ok` (95% 넘으면 주의) | `approx`·`ik_failed`가 많으면 모재가 도달 범위 경계에 있음 |
+| 단계 순서 | approach → descend → weld → retract → 완료 (용접 구간만 담은 에피소드는 weld → 완료) | 중단됐거나 역기구학 실패로 멈춤 |
+| 역기구학 상태 | 모든 주기 `ok` (95% 넘으면 주의) | `approx`·`ik_failed`가 많으면 모재가 도달 범위 경계에 있음 |
 | 진행도 | s가 줄지 않고 1까지 | 에피소드가 끝나지 않음 |
 | 정답 재계산 | 기록된 정답 = 시나리오로 다시 계산한 값 | 시나리오 파일과 기록이 어긋남 (코드 버전 차이) |
 | 목표 기하 | 전문가 목표 = 실제 이음매 + standoff(+가접) + 위빙, 토치 방향 = 이음매 쪽 + 미는 각, 보낸 목표 = 전문가 목표 + 기록된 어긋남 | 규칙 전문가 버그 |
-| 추종 오차 | 용접 중 토치 팁(실측 관절의 URDF FK)과 목표 차이 95%가 2 mm 미만 (6 mm 미만은 주의) | Isaac 관절이 명령을 못 따라감: 게인, 속도 제한 확인 |
+| 추종 오차 | 용접 중 토치 팁(실측 관절의 URDF 정기구학)과 목표 차이 95%가 2 mm 미만 (6 mm 미만은 주의) | Isaac 관절이 명령을 못 따라감: 게인, 속도 제한 확인 |
 | 단면 센서 (`laser`) | 측정 실패율이 설정과 비슷, 좌우·높이·틈새 폭의 정답 대비 편차가 노이즈 수준 | 센서 모델 문제 |
 | 용접 시간 | 길이 / 속도 범위 안 | 진행 속도 규칙 문제 |
 
-추종 오차는 URDF FK로 계산하므로, Isaac 장면의 토치 팁이 URDF와 다르면 여기서는 드러나지 않는다. 그건 Isaac 화면에서 토치 끝이 빨간 선 위를 지나가는지로 확인한다.
+추종 오차는 URDF 정기구학으로 계산하므로, Isaac 장면의 토치 팁이 URDF와 다르면 여기서는 드러나지 않는다. 그건 Isaac 화면에서 토치 끝이 빨간 선 위를 지나가는지로 확인한다.
 
 ## 모델 요약
 
@@ -276,7 +276,7 @@ link0 기준, Replicator camera_params에서), `T_tcp_cam`, `azimuth`, `q`, `t`,
 | `p_true`, `p_est` | (N,3) | 토치 진행도의 실제·추정 이음매 점 (link0 기준) |
 | `T_target`, `T_expert`, `T_meas` | (N,4,4) | 보낸 토치 팁 목표(어긋남 포함), 섭동 없는 전문가 목표, 실측 관절로 구한 포즈 |
 | `perturb` | (N,4) | 보낸 목표에 더한 어긋남 (이음매 좌표계 좌우·높이 m, 작업각·진행각 rad) = 시작 어긋남(지수 감소) + 실행 섭동 |
-| `t_sim` | (N,) | receiver 시뮬 시각 (Isaac 실행만) |
+| `t_sim` | (N,) | receiver 시뮬레이션 시각 (Isaac 실행만) |
 | `q_cmd`, `q_meas`, `status` | (N,6), (N,6), (N,) | 관절 명령(안 보냈으면 NaN), 실측, FollowerStepper 상태 |
 | `scenario_json` | () | 사용한 시나리오 (자동 배치된 모재 위치, `episode` 설정 포함) |
 | `meta_json` | () | 시편군, 직선/위빙 모드, 강도, 나눔, git 커밋, 실행 결과 |
@@ -287,14 +287,14 @@ link0 기준, Replicator camera_params에서), `T_tcp_cam`, `azimuth`, `q`, `t`,
 
 실제로 용접할 이음 형태는 아직 정해지지 않았다. 그래서 T 필릿 하나로 일괄 생성부터 학습·평가까지 먼저 한 바퀴 돌려 파이프라인을 확인하고(학습용 묶음 일괄 생성, [learning/README.md](../learning/README.md)), 그다음 사양 순서대로 코너 필릿, 맞대기 V홈, 파이프 원주를 모두 더했다.
 
-직선/위빙 모드는 정해져 구현했다: 작업 시작 때 WPS의 일부로 정하고 에피소드 안에서는 바꾸지 않음, 묶음마다 반반, 사인파 위빙, 직선 모드는 위빙 진폭 0이고 틈새가 커지면 속도만 줄임. 모드는 정책 조건 입력(원-핫)이다.
+직선/위빙 모드는 정해져 구현했다: 작업 시작 때 WPS의 일부로 정하고 에피소드 안에서는 바꾸지 않음, 묶음마다 반반, 사인파 위빙, 직선 모드는 위빙 진폭 0이고 틈새가 커지면 속도만 줄임. 모드는 모델 조건 입력(원-핫)이다.
 
 - 고정 배치: 지금은 홈 자세(`--home-q`)의 토치 팁 근처 고정 자리다. 도달 범위 지도로 여유가 가장 큰 자리를 고르는 일은 아직.
 - 작업대·지그 메시와 충돌 검사: 모재는 표시 전용이다.
-- 규칙 상태기계 검사용 전체 주기(대기~후퇴) 에피소드를 묶음에 섞기: `--batch`는 용접 구간만 만든다. 전체 주기는 `episode` 없는 시나리오(`--n`)로 만든다.
+- 용접 단계 전이 모듈 검사용 전체 주기(대기~후퇴) 에피소드를 묶음에 섞기: `--batch`는 용접 구간만 만든다. 전체 주기는 `episode` 없는 시나리오(`--n`)로 만든다.
 - 시편군 확장: T 필릿, ㄱ자 코너 필릿, 맞대기 V홈, 파이프 원주(둘 다 루트 패스)가 있다. 코너·V홈·파이프 Isaac 실행의 화면 확인, 파이프의 다른 자세(관 아래쪽 5G 전체, 세운 관 2G), 시편군 안에서 치수를 범위로 뽑는 것(사양 "치수 범위"), 코너의 선택 V홈, 맞대기 다층 패스, 실제 depth 카메라로 판 윗면 단차를 재는 정확도 확인은 아직.
 - 단독 묶음의 오차 서명 자동 비교 (지금은 `--single` 검증에서 눈으로 본다)
 - 렌더 센서로 학습 데이터 만들기: 렌더 단면은 최종 검증 관측으로만 쓰고(`--sensor render`), 학습은 계산 단면이다
 - 다층 용접의 비드 형상
-- 카메라 RGB 이미지 기록 (기록 전용, 정책 입력 아님). depth는 `receiver --depth-out`으로 기록한다
-- 시뮬 전문가 DAgger: 보류 (learning/README.md "다음 단계"). 정책을 Isaac에서 모는 실행기는 생겼다 (`sim_bridge/policy_to_sim.py`)
+- 카메라 RGB 이미지 기록 (기록 전용, 모델 입력 아님). depth는 `receiver --depth-out`으로 기록한다
+- 시뮬레이션 전문가 DAgger: 보류 (learning/README.md "다음 단계"). 모델을 Isaac에서 모는 실행기는 생겼다 (`sim_bridge/policy_to_sim.py`)
