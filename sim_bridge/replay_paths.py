@@ -143,7 +143,36 @@ def episode_paths(rows: dict, scn: dict, gain: float = 1.0, lift: float | None =
     curves = {k: _place(p_e, R_e, o, gain, lift) for k, o in off.items()}
     return {'idx': idx, 't': np.asarray(rows['t_sim'] if 't_sim' in rows else rows['t'], dtype=float)[idx],
             's': s, 's_arc': s_arc, 'p_est': p_e, 'R_est': R_e, 'lift': float(lift),
-            'curves': curves, 'values': vals}
+            'curves': curves, 'values': vals, 'timeline': timeline(rows, idx)}
+
+
+def _str_col(rows: dict, key: str, n: int) -> np.ndarray:
+    return np.asarray(rows[key]).astype(str) if key in rows else np.full(n, '', dtype='U16')
+
+
+def timeline(rows: dict, weld_idx: np.ndarray) -> dict:
+    """기록 전체 행의 재생 시간표 (전체 사이클 기록: 홈 → 진입 → 아크 켜기 → 용접 → 크레이터 → 후퇴, 일시정지 포함).
+
+    {'row': 원래 행 번호, 't': 시각 (0부터), 'weld_i': 그 행까지 지나온 마지막 용접 행의 episode_paths 번호 (아직 없으면 -1),
+     'in_weld': 그 행이 용접 행인가, 'phase', 'stage' (용접 단계 전이 모듈 단계·세부 단계, 없으면 ''), 'arc' (용접기 아크 명령,
+     없으면 용접 행), 'event' (단계 전이 사건, 없으면 ''), 'tip': 실측 토치 팁 (n,3, 없으면 NaN), 's_arc'}.
+    용접 구간만 담은 기록이면 행 전체가 용접 행이다."""
+    n = len(rows['s'])
+    t = np.asarray(rows['t_sim'] if 't_sim' in rows else rows['t'], dtype=float)
+    in_weld = np.zeros(n, dtype=bool)
+    in_weld[weld_idx] = True
+    pos = np.full(n, -1)
+    pos[weld_idx] = np.arange(len(weld_idx))
+    weld_i = np.maximum.accumulate(pos)          # 지나온 마지막 용접 행 (전에 없으면 -1)
+    arc = (np.asarray(rows['arc_cmd'], dtype=bool) if 'arc_cmd' in rows else in_weld.copy())
+    tip = (np.asarray(rows['T_meas'], dtype=float)[:, :3, 3] if 'T_meas' in rows else np.full((n, 3), np.nan))
+    ev = rows.get('cycle_event')
+    if ev is not None and np.asarray(ev).dtype.kind not in 'US':
+        ev = None
+    return {'row': np.arange(n), 't': t - t[0], 'weld_i': weld_i, 'in_weld': in_weld,
+            'phase': _str_col(rows, 'phase', n), 'stage': _str_col(rows, 'cycle_stage', n), 'arc': arc,
+            'event': np.asarray(ev).astype(str) if ev is not None else np.full(n, '', dtype='U16'),
+            'tip': tip, 's_arc': np.nan_to_num(np.asarray(rows['s_arc'], dtype=float))}
 
 
 def seam_offsets(model: PartErrorModel, s_arc: float, n: int = 121) -> np.ndarray:

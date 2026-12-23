@@ -11,7 +11,7 @@ from test_batch_link import FakeReceiver  # noqa: E402
 
 import shared_to_sim  # noqa: E402
 from learning.features import load_episode  # noqa: E402
-from replay_paths import CURVES, episode_paths, seam_lines, value_table  # noqa: E402
+from replay_paths import CURVES, episode_paths, seam_lines, timeline, value_table  # noqa: E402
 from sim_errors.make_scenarios import DEFAULT_CFG, make_batch  # noqa: E402
 from sim_errors.part_errors import MM, PartErrorModel, save_scenario  # noqa: E402
 
@@ -146,3 +146,31 @@ def test_auto_lift_keeps_lines_out_of_plates(shared_record):
         _, Rg = m.seam_est(np.linspace(0, 1, 121))
         dg = np.einsum('nji,nj->ni', Rg, sl['true'] - seam_lines(m, a, gain=0.0)['est'])
         assert (np.abs(dg[:, 1]) <= dg[:, 2]).all()
+
+
+def test_timeline_full_cycle_rows():
+    """전체 사이클 기록 시간표: 용접 전 행은 weld_i −1, 용접 뒤 행은 마지막 용접 행, 단계·사건·아크 명령을 그대로."""
+    ph = ['approach'] * 3 + ['arc_on'] + ['weld'] * 4 + ['crater', 'retract', 'idle']
+    n = len(ph)
+    rows = {'s': np.linspace(0, 1, n), 's_arc': np.r_[np.zeros(4), np.linspace(0, 1, 4), np.ones(3)],
+            't_sim': 10.0 + 0.1 * np.arange(n), 'phase': np.array(ph, dtype='U16'),
+            'cycle_stage': np.array(['home', 'above', 'descend', 'arc_on'] + ['weld'] * 4 + ['crater', 'lift', 'park'],
+                                    dtype='U16'),
+            'arc_on': np.array([p == 'weld' for p in ph]), 'arc_cmd': np.array([p in ('arc_on', 'weld', 'crater') for p in ph]),
+            'cycle_event': np.array(['trigger'] + [''] * (n - 1), dtype='U12'),
+            'T_meas': np.tile(np.eye(4), (n, 1, 1))}
+    weld = np.flatnonzero(rows['arc_on'])
+    tl = timeline(rows, weld)
+    assert np.allclose(tl['t'][[0, -1]], [0.0, 0.1 * (n - 1)])
+    assert tl['weld_i'].tolist() == [-1, -1, -1, -1, 0, 1, 2, 3, 3, 3, 3]
+    assert tl['in_weld'].sum() == 4 and tl['phase'][0] == 'approach' and tl['stage'][-1] == 'park'
+    assert tl['event'][0] == 'trigger' and tl['arc'][8] and not tl['arc'][9]
+    assert tl['tip'].shape == (n, 3)
+
+
+def test_timeline_weld_only_record(shared_record):
+    """용접 구간만 담은 기록 (--full-cycle 없음): 시간표 행 = 용접 행."""
+    rec, scn, _ = shared_record
+    tl = episode_paths(rec, scn, gain=5.0)['timeline']
+    w = tl['in_weld']
+    assert (tl['weld_i'][w] == np.arange(w.sum())).all() and tl['t'][0] == 0.0

@@ -182,6 +182,10 @@ C:\isaacsim\python.bat sim_bridge\replay_in_isaac.py outputs\experiments\<실험
   `--plates hide`는 모재를 숨긴다. 선 굵기 `--width`(기본 0.6 mm).
 - 값 패널 창 "Replay corrections"과 콘솔에 지금 행의 축별 값 [mm, mm, deg, deg]: 정답, 경로 오차 보정 모델, 잔차 모델, 공유 제어,
   잔차+공유(한도 후), 최종. 패널 글은 Kit 기본 글꼴에 한글이 없어 영어다.
+- 기록 전체를 재생한다. 전체 사이클 기록(`--full-cycle`)이면 홈 → 진입 → 아크 켜기 → 용접 → 크레이터 → 후퇴 → 대기가 다 나오고,
+  패널 둘째 줄과 콘솔에 단계·세부 단계(home, above, scan, descend, lift, park)·아크 명령, 단계가 바뀔 때마다 콘솔 한 줄(전이 사건
+  trigger, at_start, arc_detected, seam_end, arc_off, at_park 등)이 남는다. 회색 선 = 토치 팁 실측 이동 경로 (실제 크기, 띄우지 않음).
+  용접 밖 단계에서는 보정 값과 보정 벡터를 비운다. `--weld-only`면 용접 행만.
 - Isaac 창의 Pause로 재생을 멈춘다. 기록 사이 `--hold`초(기본 3), 마지막 장면은 창을 닫을 때까지 둔다 (`--loop`, `--exit-at-end`).
 - 리더 암 없이 경로 오차 보정 모델 + 잔차 모델만으로 기록을 만들려면 `shared_to_sim.py --operator none --residual <residual.pt>
   --cam-bias 0,0.5,1,0` (공유 제어 칸은 기록에 남고 0). 잔차 모델은 손목 카메라 보정 오차를 고치도록 학습해서 `--cam-bias`를 같이 준다.

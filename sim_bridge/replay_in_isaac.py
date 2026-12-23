@@ -6,6 +6,11 @@ Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으�
 - 장면(posco_torch.usd)을 열고 기록에 남은 시나리오(모재 배치, 실제로 쓴 추정 경로 icp)로 모재를 다시 놓는다.
   기록에 관절 실측(q_meas, Isaac 실행 기록)이 있으면 로봇을 그 관절값으로 움직인다 (물리로 따라가지 않고 순간 이동).
   운동학 실행 기록(관절 없음)은 로봇을 시작 자세에 두고 선만 그린다.
+- 기록 전체를 재생한다. 전체 사이클 기록(--full-cycle)이면 홈 → 진입(approach) → 아크 켜기(arc_on) → 용접(weld) →
+  크레이터(crater) → 후퇴(retract) → 대기(idle)와 일시정지·고장 단계가 다 나온다. 패널 둘째 줄과 콘솔에 단계·세부 단계
+  (home, above, descend, lift 등)·아크 명령을 찍고, 단계가 바뀔 때마다 콘솔에 한 줄(전이 사건 포함)을 남긴다. 용접 밖 단계에서는
+  보정 값 칸과 보정 벡터를 비우고 용접 자취는 그대로 둔다. 회색 선 = 토치 팁 실측 이동 경로 (실제 크기, 띄우지 않음).
+  --weld-only면 예전처럼 용접 행만.
 - 선 (sim_bridge/replay_paths.py): 빨강 = 실제 이음매, 파랑 = 추정 경로, 초록 = 경로 오차 보정 모델 출력,
   주황 = + 잔차 모델 출력, 자홍 = 최종(공유 제어 보정까지 더하고 한도를 적용한 합계), 흰색 = 실측 토치(위빙·토치 높이 뺌).
   초록·주황·자홍·흰색은 지금까지 지나온 자취, 빨강·파랑은 이음매 전체. 지금 위치에는 파랑 → 초록 → 주황 → 자홍
@@ -45,6 +50,8 @@ ap.add_argument('--hold', type=float, default=3.0, help='기록 하나가 끝난
 ap.add_argument('--loop', action='store_true', help='마지막 기록 뒤 처음부터 다시')
 ap.add_argument('--exit-at-end', action='store_true', help='마지막 기록이 끝나면 Isaac을 닫음')
 ap.add_argument('--width', type=float, default=0.0006, help='선 굵기 [m] (기본 0.6 mm, 지금 위치의 보정 벡터는 2배)')
+ap.add_argument('--weld-only', action='store_true',
+                help='용접 구간(아크 ON)만 재생 (기본: 기록 전체. 전체 사이클 기록이면 홈 → 진입 → 아크 켜기 → 용접 → 크레이터 → 후퇴)')
 ap.add_argument('--no-robot', action='store_true', help='관절 실측이 있어도 로봇을 움직이지 않음')
 ap.add_argument('--no-panel', action='store_true', help='값 패널 창을 띄우지 않음')
 ap.add_argument('--no-view', action='store_true', help='시점을 이음매 쪽으로 맞추지 않음')
@@ -103,7 +110,7 @@ from replay_paths import CURVES, VALUES, episode_paths, seam_lines, value_table 
 from sim_errors.part_errors import PartErrorModel  # noqa: E402
 
 COLORS = {'true': (1.0, 0.1, 0.1), 'est': (0.1, 0.3, 1.0), 'base': (0.1, 0.8, 0.2), 'residual': (1.0, 0.6, 0.0),
-          'final': (0.9, 0.2, 0.9), 'measured': (0.95, 0.95, 0.95)}
+          'final': (0.9, 0.2, 0.9), 'measured': (0.95, 0.95, 0.95), 'tip': (0.45, 0.45, 0.45)}
 PANEL_NAMES = {'truth': 'truth', 'base_c': 'path-error model', 'residual_c': 'residual model',
                'human_c': 'shared control', 'shared_c': 'res+shared (limited)', 'policy_c': 'final total'}
 ROOT = '/World/replay'
@@ -229,11 +236,12 @@ class Panel:
             return
         try:
             import omni.ui as ui
-            self.win = ui.Window('Replay corrections', width=560, height=270)
+            self.win = ui.Window('Replay corrections', width=560, height=300)
             self.cells = {}
             with self.win.frame:
                 with ui.VStack(spacing=3):
                     self.head = ui.Label('')
+                    self.phase = ui.Label('')
                     with ui.HStack(height=20):
                         ui.Label('[mm, mm, deg, deg]', width=190)
                         for a in ('lateral', 'height', 'work', 'travel'):
@@ -243,19 +251,21 @@ class Panel:
                             ui.Label(PANEL_NAMES[k], width=190)
                             self.cells[k] = [ui.Label('-', width=85) for _ in range(4)]
                     ui.Label('lines: red true seam, blue estimated path, green path-error model, orange +residual, '
-                             'magenta final, white measured torch. lateral/height magnified, all lines lifted together',
-                             word_wrap=True)
+                             'magenta final, white measured torch (magnified, lifted together); '
+                             'grey = torch tip path, real size (approach/retract)', word_wrap=True)
             self.ok = True
         except Exception as e:      # 패널은 보조: 실패해도 재생은 계속
             print(f'[replay] 값 패널을 만들지 못함 ({e}), 콘솔 표만 씁니다')
 
-    def show(self, head: str, vals: dict, i: int) -> None:
+    def show(self, head: str, phase: str, vals: dict, i: int) -> None:
+        """i < 0이면 값 칸을 비운다 (용접 밖 단계)."""
         if not self.ok:
             return
         self.head.text = head
+        self.phase.text = phase
         for k in VALUES:
             for j, cell in enumerate(self.cells[k]):
-                x = vals[k][i, j]
+                x = vals[k][i, j] if i >= 0 else np.nan
                 cell.text = f'{x:+.2f}' if np.isfinite(x) else '-'
 
 
@@ -280,8 +290,16 @@ idx, full_q = setup()
 base_m = base_matrix()
 T_wb = np.array(base_m).T
 panel = Panel()
-print(f'[replay] 기록 {len(FILES)}개, 배율 x{args.gain:g}, 속도 x{args.speed:g}')
-print('[replay] 선: 빨강 실제 이음매, 파랑 추정 경로, 초록 경로 오차 보정 모델, 주황 + 잔차 모델, 자홍 최종, 흰색 실측 토치')
+print(f'[replay] 기록 {len(FILES)}개, 배율 x{args.gain:g}, 속도 x{args.speed:g}'
+      + (', 용접 구간만' if args.weld_only else ', 기록 전체 (전체 사이클 기록이면 진입·후퇴 포함)'))
+print('[replay] 선: 빨강 실제 이음매, 파랑 추정 경로, 초록 경로 오차 보정 모델, 주황 + 잔차 모델, 자홍 최종, 흰색 실측 토치, '
+      '회색 토치 팁 이동 경로 (실제 크기)')
+
+
+def phase_text(TL: dict, j: int) -> str:
+    st = TL['stage'][j]
+    ph = TL['phase'][j] or '-'
+    return f'phase {ph}' + (f' / {st}' if st and st != ph else '') + f'   arc {"ON" if TL["arc"][j] else "off"}'
 
 
 def load(path: str):
@@ -290,6 +308,11 @@ def load(path: str):
     if len(P['idx']) < 2:
         print(f'[replay] 건너뜀 (용접 행이 없음): {os.path.basename(path)}')
         return None
+    TL = P['timeline']
+    if args.weld_only:      # 예전처럼 용접 행만
+        sel = TL['in_weld']
+        TL = {k: v[sel] for k, v in TL.items()}
+    TL['t'] = TL['t'] - TL['t'][0]
     if stage.GetPrimAtPath(ROOT).IsValid():
         stage.RemovePrim(ROOT)
     UsdGeom.Xform.Define(stage, ROOT).AddTransformOp().Set(base_m)
@@ -298,10 +321,11 @@ def load(path: str):
     if args.plates == 'hide':
         UsdGeom.Imageable(stage.GetPrimAtPath(f'{ROOT}/workpiece')).MakeInvisible()
     curves = {k: make_curve(f'{ROOT}/{k}', COLORS[k], args.width) for k in CURVES}
+    curves['tip'] = make_curve(f'{ROOT}/tip', COLORS['tip'], args.width)
     vec = {k: make_curve(f'{ROOT}/now_{k}', COLORS[k], 2 * args.width) for k in ('base', 'residual', 'final')}
     q = None
     if 'q_meas' in rows and not args.no_robot:
-        q = np.asarray(rows['q_meas'], dtype=float)[P['idx']]
+        q = np.asarray(rows['q_meas'], dtype=float)
         if q.ndim != 2 or q.shape[1] != len(idx) or not np.isfinite(q).any():
             q = None
     if q is None:
@@ -312,38 +336,50 @@ def load(path: str):
     def short(p):     # 모델 파일 → 그 폴더 이름 (runs/<이름>/policy.pt)
         return os.path.basename(os.path.dirname(str(p).replace('\\', '/'))) or str(p) if p else '-'
 
-    print(f'\n[replay] {os.path.basename(path)}: {len(P["idx"])}행, {P["t"][-1] - P["t"][0]:.1f} s, '
+    phases = list(dict.fromkeys(x for x in TL['phase'] if x))
+    print(f'\n[replay] {os.path.basename(path)}: {len(TL["t"])}행 (용접 {len(P["idx"])}행), {TL["t"][-1]:.1f} s, '
           f'경로 오차 보정 모델 {meta.get("policy_tag") or short(meta.get("policy"))}, 잔차 {short(res.get("path"))}, '
           f'작업자 {meta.get("leader", "-")}, 카메라 보정 오차 {meta.get("cam_bias", "-")}, 결과 {meta.get("result", "-")}')
+    print(f'[replay] 단계: {" → ".join(phases) or "-"}')
     print(f'[replay] 선 배율 x{args.gain:g}, 띄운 높이 {P["lift"] * 1e3:.1f} mm' + (' (auto)' if args.lift == 'auto' else ''))
-    return {'name': os.path.basename(path), 'P': P, 'model': model, 'wp': wp, 'curves': curves, 'vec': vec, 'q': q,
-            'seam_s_arc': None}
+    return {'name': os.path.basename(path), 'P': P, 'TL': TL, 'model': model, 'wp': wp, 'curves': curves, 'vec': vec,
+            'q': q, 'seam_s_arc': None, 'wi_drawn': None, 'phase': None}
 
 
-def draw(ep: dict, i: int) -> None:
-    P = ep['P']
-    s_arc = float(P['s_arc'][i])
+def draw(ep: dict, j: int) -> None:
+    """시간표 j번째 행을 그린다: 로봇 관절, 모재 변형, 지나온 용접 자취, 지금 보정 벡터(용접 중만), 토치 팁 이동 경로."""
+    P, TL = ep['P'], ep['TL']
+    s_arc = float(TL['s_arc'][j])
     if ep['wp'].update(s_arc) or ep['seam_s_arc'] is None:
         lines = seam_lines(ep['model'], s_arc, gain=args.gain, lift=P['lift'])
         set_curve(ep['curves']['true'], lines['true'])
         set_curve(ep['curves']['est'], lines['est'])
         ep['seam_s_arc'] = s_arc
-    for k in ('base', 'residual', 'final', 'measured'):
-        set_curve(ep['curves'][k], P['curves'][k][:i + 1])
-    chain = [P['curves']['est'][i]] + [P['curves'][k][i] for k in ('base', 'residual', 'final')]
-    for j, k in enumerate(('base', 'residual', 'final')):
-        set_curve(ep['vec'][k], [chain[j], chain[j + 1]])
-    if ep['q'] is not None and np.isfinite(ep['q'][i]).all():
-        full_q[idx] = ep['q'][i]
+    wi = int(TL['weld_i'][j])
+    if wi != ep['wi_drawn']:
+        for k in ('base', 'residual', 'final', 'measured'):
+            set_curve(ep['curves'][k], P['curves'][k][:wi + 1] if wi >= 0 else [])
+        ep['wi_drawn'] = wi
+    if TL['in_weld'][j] and wi >= 0:
+        chain = [P['curves']['est'][wi]] + [P['curves'][k][wi] for k in ('base', 'residual', 'final')]
+        for m, k in enumerate(('base', 'residual', 'final')):
+            set_curve(ep['vec'][k], [chain[m], chain[m + 1]])
+    else:
+        for c in ep['vec'].values():
+            set_curve(c, [])
+    set_curve(ep['curves']['tip'], TL['tip'][:j + 1])
+    row = int(TL['row'][j])
+    if ep['q'] is not None and np.isfinite(ep['q'][row]).all():
+        full_q[idx] = ep['q'][row]
         robot.set_joint_positions(full_q)
         robot.apply_action(ArticulationAction(joint_positions=full_q))
 
 
 def run_episode(ep: dict) -> bool:
     """한 기록 재생. 창이 닫히면 False."""
-    P = ep['P']
-    t, n = P['t'] - P['t'][0], len(P['t'])
-    t_play, wall_prev, t_print, i_drawn = 0.0, time.monotonic(), 0.0, -1
+    P, TL = ep['P'], ep['TL']
+    t, n = TL['t'], len(TL['t'])
+    t_play, wall_prev, t_print, j_drawn = 0.0, time.monotonic(), 0.0, -1
     end_wall = None
     global idx, full_q
     while app.is_running():
@@ -352,24 +388,32 @@ def run_episode(ep: dict) -> bool:
             world.step(render=True)
             if world.is_playing():
                 idx, full_q = setup()
-                i_drawn = -1
+                j_drawn = -1
             wall_prev = time.monotonic()
             continue
         if world.is_playing():
             t_play += args.speed * (now - wall_prev)
         wall_prev = now
-        i = int(min(n - 1, np.searchsorted(t, t_play, side='right') - 1))
-        i = max(i, 0)
-        if i != i_drawn:
-            draw(ep, i)
-            i_drawn = i
+        j = max(0, int(min(n - 1, np.searchsorted(t, t_play, side='right') - 1)))
+        if j != j_drawn:
+            for jj in range(max(j_drawn + 1, 0), j + 1):      # 건너뛴 행의 단계 전이도 콘솔에 남김
+                key = (TL['phase'][jj], TL['stage'][jj])
+                if key != ep['phase'] or TL['event'][jj]:
+                    ev = f' ({TL["event"][jj]})' if TL['event'][jj] else ''
+                    print(f'[replay] t {t[jj]:6.1f} s  {phase_text(TL, jj)}{ev}', flush=True)
+                    ep['phase'] = key
+            draw(ep, j)
+            j_drawn = j
         if now - t_print > 0.5:
-            head = f'{ep["name"]}  t {t[i]:6.1f} s  s {P["s"][i]:.3f}  (lines x{args.gain:g}, lifted {P["lift"] * 1e3:.1f} mm)'
-            panel.show(head, P['values'], i)
-            print(head + '\n  ' + '\n  '.join(value_table(P['values'], i)), flush=True)
+            wi = int(TL['weld_i'][j]) if TL['in_weld'][j] else -1
+            s_txt = f's {P["s"][wi]:.3f}' if wi >= 0 else f's_arc {TL["s_arc"][j]:.3f}'
+            head = f'{ep["name"]}  t {t[j]:6.1f} s  {s_txt}  (lines x{args.gain:g}, lifted {P["lift"] * 1e3:.1f} mm)'
+            panel.show(head, phase_text(TL, j), P['values'], wi)
+            print(head + '  ' + phase_text(TL, j)
+                  + ('\n  ' + '\n  '.join(value_table(P['values'], wi)) if wi >= 0 else ''), flush=True)
             t_print = now
         world.step(render=True)
-        if i == n - 1:
+        if j == n - 1:
             end_wall = end_wall or now
             if now - end_wall >= args.hold:
                 return True
