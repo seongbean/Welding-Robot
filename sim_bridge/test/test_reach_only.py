@@ -1,4 +1,4 @@
-"""run_batch --reach-only: 시험용 6축 팔로 네 시편군 시나리오의 IK 도달 점검이 돌고 보고서를 남기는지."""
+"""run_batch --reach-only: 시험용 6축 팔로 네 시편군 시나리오의 역기구학 도달 점검이 돌고 보고서를 남기는지."""
 import json
 import os
 import subprocess

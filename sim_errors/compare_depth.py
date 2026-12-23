@@ -2,7 +2,7 @@
 
 isaac_opti3_receiver.py --depth-out(또는 --exp)이 남긴 손목 카메라 기록(<depth>/wrist/*.npz)을 장마다
 점군 → 단면(depth_section.CloudSection)으로 바꾸고, 같은 시나리오·같은 측정 위치의 계산 단면(section_fit, 노이즈 없음)과 비교한다.
-학습 데이터·정책은 건드리지 않는다.
+학습 데이터·모델은 건드리지 않는다.
 
   python -m sim_errors.compare_depth --exp 20261204-depth-section
   python -m sim_errors.compare_depth outputs/scratch/depth --episodes outputs/scratch/episodes
@@ -15,8 +15,8 @@ isaac_opti3_receiver.py --depth-out(또는 --exp)이 남긴 손목 카메라 기
   진행도 + lookahead (두 단면 모두 이 위치)
 - 면 오차: 맞춘 평면과 실제 면 점 사이 거리 [mm]. 0.05 mm를 넘으면 카메라 내부값·자세 규약·메시 문제를 먼저 의심
 - 토치 자세 의존: 렌더 − 계산 차이를 토치 팁의 추정 경로 기준 좌우 어긋남(위빙)에 회귀한 기울기 [mm/mm 또는 deg/mm]
-- 기록과 차이: 에피소드 기록의 laser(노이즈 들어간 계산 단면, 전문가 진행도 기준)와 같은 시뮬 시각의 렌더 단면
-- 자세 점검: camera_params 투영 행렬의 초점거리 / K (1이어야 함), --follower-urdf를 주면 관절 FK로 구한 카메라 위치와 차이
+- 기록과 차이: 에피소드 기록의 laser(노이즈 들어간 계산 단면, 전문가 진행도 기준)와 같은 시뮬레이션 시각의 렌더 단면
+- 자세 점검: camera_params 투영 행렬의 초점거리 / K (1이어야 함), --follower-urdf를 주면 관절 정기구학으로 구한 카메라 위치와 차이
 출력: <depth>/compare.json (장마다 + 요약), 화면 요약표.
 """
 from __future__ import annotations
@@ -64,7 +64,7 @@ def _fk_cam(urdf: str, q: np.ndarray, T_tcp_cam: np.ndarray) -> np.ndarray:
     return _KIN[urdf].fk(q).homogeneous @ T_tcp_cam
 
 
-POSE_TOL_MM = 1.0     # 렌더 기록 자세와 FK가 이보다 다르면 (auto) FK 자세를 쓴다
+POSE_TOL_MM = 1.0     # 렌더 기록 자세와 정기구학이 이보다 다르면 (auto) 정기구학 자세를 쓴다
 
 
 def stale_render_pose(rec: dict) -> bool:
@@ -80,13 +80,13 @@ def stale_render_pose(rec: dict) -> bool:
 def compare_file(path: str, ep_dirs: list[str], rng: np.random.Generator, noise_mm: float = 0.0, stereo: bool = False,
                  dropout: float = 0.0, numpy_render: bool = False, urdf: str | None = None, stride: int = 1,
                  pose: str = 'auto', lag_search: int = 0) -> dict:
-    """pose: 손목 카메라 자세를 어디서 얻나. render = 기록한 camera_params, fk = 기록한 관절각의 URDF FK × 장착 자세,
+    """pose: 손목 카메라 자세를 어디서 얻나. render = 기록한 camera_params, fk = 기록한 관절각의 URDF 정기구학 × 장착 자세,
     auto = urdf가 있고 둘이 POSE_TOL_MM보다 다르면 fk."""
     rec = dc.load_wrist(path)
     stale = stale_render_pose(rec)
     if stale and not (urdf and 'q' in rec):
         print(f'경고 {os.path.basename(path)}: 렌더 카메라 자세가 모든 장에서 같습니다 (camera_params가 첫 자세에 멈춤). '
-              f'--follower-urdf를 주면 관절 FK 자세로 비교합니다.')
+              f'--follower-urdf를 주면 관절 정기구학 자세로 비교합니다.')
     scn = rec['scenario']
     cs = CloudSection(scn)
     sp = rec['spec']
@@ -330,10 +330,10 @@ def main(argv=None):
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--stride', type=int, default=1, help='픽셀 건너뛰기 (속도)')
     ap.add_argument('--numpy-render', action='store_true', help='같은 자세로 numpy 광선 추적 depth도 비교')
-    ap.add_argument('--follower-urdf', help='opti3 URDF. 주면 관절 FK로 구한 카메라 자세와 렌더 기록 자세를 비교하고, '
-                    '1 mm 넘게 다르면 FK 자세로 단면을 잰다 (pinocchio)')
+    ap.add_argument('--follower-urdf', help='opti3 URDF. 주면 관절 정기구학으로 구한 카메라 자세와 렌더 기록 자세를 비교하고, '
+                    '1 mm 넘게 다르면 정기구학 자세로 단면을 잰다 (pinocchio)')
     ap.add_argument('--pose', choices=('auto', 'render', 'fk'), default='auto',
-                    help='손목 카메라 자세: auto(기본, 위 규칙) / render(camera_params 기록) / fk(관절 FK)')
+                    help='손목 카메라 자세: auto(기본, 위 규칙) / render(camera_params 기록) / fk(관절 정기구학)')
     ap.add_argument('--lag-search', type=int, default=0,
                     help='진단: 렌더 영상이 최대 몇 물리 스텝 전 자세인지 찾음 (에피소드의 q_meas, --follower-urdf 필요). '
                     '장마다 면 오차가 가장 작은 스텝의 자세로 잰다')

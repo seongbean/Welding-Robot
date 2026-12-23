@@ -37,7 +37,7 @@ MAX_SECTION = 15e-3     # 좌우·높이·틈새가 이보다 크면 실패 [m] 
 MAX_ROOT_OFF = 15e-3    # 두 면이 만나는 뿌리선이 추정 이음매에서 이보다 멀면 실패 [m] (거의 나란한 두 면의 교선)
 TACK_SLICE = 1e-3       # 가접 높이는 측정 위치(s_look)에서 이음매 방향 ±이만큼 안의 점만 본다 [m]. 계산 단면(tack_height(s_look))과
                         # 같은 정의. 패치 전체(±along/2)로 재면 가접 앞뒤 5 mm부터 가접 높이가 잡혀, 계산 단면으로 학습한
-                        # 정책이 렌더 센서에서 높이를 일찍 올렸다 (docs/final-validation.md)
+                        # 모델이 렌더 센서에서 높이를 일찍 올렸다 (docs/final-validation.md)
 
 
 def _plane_dist(P, plane) -> np.ndarray:

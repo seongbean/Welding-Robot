@@ -1,6 +1,6 @@
 """Isaac Sim 쪽 depth 카메라 기록 (isaac_opti3_receiver.py --depth-out에서만 import).
 
-손목 카메라(토치에 붙음)는 용접 중 일정 시뮬 시각마다, 고정 카메라는 에피소드마다 한 번(로봇을 숨기고) 렌더 depth를
+손목 카메라(토치에 붙음)는 용접 중 일정 시뮬레이션 시각마다, 고정 카메라는 에피소드마다 한 번(로봇을 숨기고) 렌더 depth를
 찍어 저장한다. 카메라 가정값과 좌표 규약은 sim_errors/depth_camera.py, 비교는 sim_errors/compare_depth.py.
 
 저장 (에피소드 = 시나리오 경로 + reset_id 하나)
@@ -11,7 +11,7 @@
   K, T_base_cam (4,4), scenario (JSON, 배치 반영), T_place (4,4), s_arc. 더해서 camera, seq, t, reset_id, q,
   T_base_cam_cmd (놓은 자세), view, proj
 - live=True (receiver --wrist-live): 손목 장마다 <out>/wrist_live/<seq % RING>.npz도 바로 쓰고(sim_errors/wrist_sensing.py
-  save_live), live_info()로 receiver 답장에 알린다. 정책 실행기 --sensor render가 이것을 단면 관측으로 쓴다.
+  save_live), live_info()로 receiver 답장에 알린다. 모델 실행기 --sensor render가 이것을 단면 관측으로 쓴다.
 """
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ class DepthRig:
         self.live_dir = os.path.join(out_dir, 'wrist_live')
         self._live = None              # 지금 에피소드의 마지막 실시간 장 {'seq', 'path', 'q', 't'}
         if self.live:
-            log(f'[depth] 손목 장을 실시간으로 넘깁니다 → {self.live_dir} (정책 실행기 --sensor render)')
+            log(f'[depth] 손목 장을 실시간으로 넘깁니다 → {self.live_dir} (모델 실행기 --sensor render)')
 
     # --- 렌더 제품 켜고 끄기 (찍을 때만 렌더해 속도 유지)
     def _updates(self, name: str, on: bool) -> None:
@@ -145,7 +145,7 @@ class DepthRig:
     def _pin(self, name: str, path: str, T_parent_child: np.ndarray) -> None:
         """찍기 직전에 카메라를 놓은 자세로 되돌린다. GUI 뷰포트에서 이 카메라를 통해 보며 화면을 돌리거나 확대하면
         Kit이 카메라 프림 자체를 옮기는데, 실행기는 장착 자세가 그대로라고 보고 단면을 재므로 센서가 어긋난다
-        (20261220-isaac-final 사람 세션: 손목 카메라가 23° 돌고 바닥까지 거리가 0.11 → 0.25 m가 되어 단면을 잃음)."""
+        (20261220-isaac-final 작업자 시험: 손목 카메라가 23° 돌고 바닥까지 거리가 0.11 → 0.25 m가 되어 단면을 잃음)."""
         prim = self.stage.GetPrimAtPath(path)
         T = np.asarray(T_parent_child, dtype=float)
         cur = gf_to_np(UsdGeom.Xformable(prim).GetLocalTransformation())
@@ -233,7 +233,7 @@ class DepthRig:
                 continue
             try:
                 cap(world, seq, t, q)
-            except Exception:   # 찍기 실패로 시뮬(로봇 제어)이 꺼지지 않게: 원인을 출력하고, 거듭 실패하면 그 카메라만 끈다
+            except Exception:   # 찍기 실패로 시뮬레이션(로봇 제어)이 꺼지지 않게: 원인을 출력하고, 거듭 실패하면 그 카메라만 끈다
                 import traceback
                 self.errors[name] = self.errors.get(name, 0) + 1
                 self.log(f'[depth] {name} 카메라 찍기 실패 {self.errors[name]}번째:\n{traceback.format_exc()}')

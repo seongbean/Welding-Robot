@@ -15,7 +15,7 @@ import numpy as np
 from .expert import ScriptedExpert
 from .part_errors import PartErrorModel
 
-# 기록 필드 중 정책 학습·점검에 쓰는 것 (관절 필드 q_cmd, q_meas는 Isaac 실행에만 있음)
+# 기록 필드 중 모델 학습·점검에 쓰는 것 (관절 필드 q_cmd, q_meas는 Isaac 실행에만 있음)
 EXPERT_FIELDS = ('t', 'phase', 'arc_on', 'done', 's', 's_arc', 'e', 'rotvec', 'gap', 'tack', 'weave_amp', 'weave_hz',
                  'speed', 'laser', 'p_true', 'p_est', 'T_target', 'T_expert', 'perturb')
 
@@ -82,7 +82,7 @@ class Recorder:
 
 
 def default_home_pose() -> np.ndarray:
-    """운동학 에피소드용 툴 롤 기준 (툴 x축 = 베이스 +X). Isaac 실행은 홈 관절 자세의 FK를 쓴다."""
+    """운동학 에피소드용 툴 롤 기준 (툴 x축 = 베이스 +X). Isaac 실행은 홈 관절 자세의 정기구학을 쓴다."""
     return np.eye(4)
 
 

@@ -10,7 +10,7 @@ GitHub Actions를 못 쓸 때 PC(Windows 포함)에서 쓰려고 만들었다. �
 아래 <결과>는 --out (--exp면 outputs/experiments/<ID>/).
 - 변환: <결과>/data (episodes/batch_report.json에서 점검 실패한 에피소드는 뺌)
 - 학습: mlp_all(네 군), mlp_3(T+코너+V홈), mlp_pipe(파이프만), mlp_all_q(네 군, 학습 수를 mlp_3과 같게), gru_all
-- 평가: 위 다섯 + 규칙, 네 군 시험 묶음 닫힌 루프 → <결과>/runs/<정책>/eval.json
+- 평가: 위 다섯 + 규칙, 네 군 시험 묶음 닫힌 루프 → <결과>/runs/<모델>/eval.json
 - 표: <결과>/report.md (시편군별 전체·가혹·혼합)
 """
 from __future__ import annotations

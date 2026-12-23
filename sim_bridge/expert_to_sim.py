@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """규칙 전문가 → Isaac Sim opti3: 모재 오차 시나리오 하나로 에피소드 1개를 만들고 정답을 기록한다.
 
-규칙 전문가(sim_errors/expert.py)가 실제 이음매를 따라 토치 목표를 만들고, opti3 IK(FollowerStepper)로
+규칙 전문가(sim_errors/expert.py)가 실제 이음매를 따라 토치 목표를 만들고, opti3 역기구학(FollowerStepper)으로
 관절 목표를 계산해 isaac_opti3_receiver.py에 보낸다. 패킷에 시나리오 경로, 아크 진행도(s_arc), 모재 배치를
 함께 보내므로 receiver가 재시작 없이 모재를 바꾸고 변형을 같은 진행도로 그린다. 여러 개는 run_batch.py.
 
@@ -9,15 +9,15 @@
   터미널 1: C:\\isaacsim\\python.bat sim_bridge\\isaac_opti3_receiver.py
   터미널 2: python sim_bridge/expert_to_sim.py --scenario scenarios/part0000_pass0.json --follower-urdf C:/.../opti3.urdf
 
-- 시간: receiver가 보내는 시뮬 시각으로 전문가를 진행한다. 실측 하나에 한 주기라서, Isaac이 멈추면 전문가도
+- 시간: receiver가 보내는 시뮬레이션 시각으로 전문가를 진행한다. 실측 하나에 한 주기라서, Isaac이 멈추면 전문가도
   멈춘다(joint_state_timeout 동안 진행도가 토치보다 앞서가던 문제). 시각이 없는 이전 receiver면 받은 시각 사용.
 - 모재 배치: 홈 자세(--home-q, receiver --initial-q와 같아야 함)의 토치 팁 근처에 고정 배치(이음매 방향 = 베이스 -Y).
   시나리오의 nominal_pose를 쓰려면 --use-scenario-pose.
-- 시작 전에 이음매 전체에 대해 IK 도달 여부를 확인하고, 안 되면 시작하지 않는다.
+- 시작 전에 이음매 전체에 대해 역기구학 도달 여부를 확인하고, 안 되면 시작하지 않는다.
 - 용접 구간만 담는 시나리오(episode.weld_only, make_scenarios --batch)는 로봇을 이음매 시작점 + 시작 어긋남
   관절 자세로 바로 놓고(reset_q) 자리 잡으면 용접부터 시작한다. 아니면 지금 자세에서 접근부터 한다.
 - 기록: --out(기본 outputs/scratch/episodes/<시나리오 이름>.npz). 필드 설명은 sim_errors/README.md.
-- --full-cycle: 규칙 상태기계로 전체 사이클(홈 → 접근 → 점화 → 용접 → 크레이터 → 후퇴 → 홈)을 돈다 (weld_cycle/).
+- --full-cycle: 용접 단계 전이 모듈로 전체 사이클(홈 → 접근 → 점화 → 용접 → 크레이터 → 후퇴 → 홈)을 돈다 (weld_cycle/).
   시작 트리거는 자동, 일시정지 뒤 --resume-after초에 자동 재개. --inject로 고장을 넣는다 (weld_cycle/faults.py).
   기본 출력 이름은 <시나리오 이름>_cycle.npz. 옵션을 주지 않으면 예전과 똑같이 용접 구간만 돈다.
 """
@@ -70,7 +70,7 @@ def to_se3(T: np.ndarray) -> pin.SE3:
 
 
 def _walk(kin: ChainKinematics, expert: ScriptedExpert, q: np.ndarray, ss, lift: float, accept: float):
-    """이음매를 s 순서로 따라가며 이전 해로 IK 시드. 반환: (관절 (n,6), 오차 (n,))."""
+    """이음매를 s 순서로 따라가며 이전 해로 역기구학 시드. 반환: (관절 (n,6), 오차 (n,))."""
     qs, errs = [], []
     for s in ss:
         q_sol, ok, err = kin.ik(to_se3(expert.seam_pose(s, s, lift)), q, iters=200)
@@ -83,7 +83,7 @@ def _walk(kin: ChainKinematics, expert: ScriptedExpert, q: np.ndarray, ss, lift:
 
 def seam_path_q(kin: ChainKinematics, expert: ScriptedExpert, q0: np.ndarray, accept: float, n: int = 41,
                 n_seeds: int = 40) -> tuple[np.ndarray, np.ndarray]:
-    """이음매 시작점 IK를 여러 시드(q0 + 고정 난수 섭동)로 풀고, 이음매를 따라갔을 때 도달 못 한 점이 가장 적고
+    """이음매 시작점 역기구학을 여러 시드(q0 + 고정 난수 섭동)로 풀고, 이음매를 따라갔을 때 도달 못 한 점이 가장 적고
     이웃 점 관절 변화가 0.2 rad 미만인 해 중 q0에 가장 가까운 해를 고른다. 시드 하나(q0)만 쓰면 opti3가 어깨 특이점 근처의
     해로 들어가 이음매 중간에 손목이 뒤집혔다. 반환: (관절 (n,6), 오차 (n,))."""
     lift = expert.ex['standoff_mm'] * 1e-3
@@ -109,7 +109,7 @@ def seam_path_q(kin: ChainKinematics, expert: ScriptedExpert, q0: np.ndarray, ac
 
 
 def check_reach(kin: ChainKinematics, expert: ScriptedExpert, q0: np.ndarray, tol: float, n: int = 41):
-    """이음매 전체(가장 변형된 상태 s_arc=s)에 IK가 닿는지 미리 확인. 반환: (실패한 s 목록, 시작점 관절 자세)."""
+    """이음매 전체(가장 변형된 상태 s_arc=s)에 역기구학이 닿는지 미리 확인. 반환: (실패한 s 목록, 시작점 관절 자세)."""
     qs, errs = seam_path_q(kin, expert, q0, tol, n)
     ss = np.linspace(0, 1, n)
     bad = [(round(float(s), 2), round(float(e), 4)) for s, e in zip(ss, errs) if e > tol]
@@ -118,8 +118,8 @@ def check_reach(kin: ChainKinematics, expert: ScriptedExpert, q0: np.ndarray, to
 
 def reach_scan(kin: ChainKinematics, expert: ScriptedExpert, q0: np.ndarray, tol: float, accept: float,
                n: int = 41) -> dict:
-    """Isaac 없이 이음매 전체의 IK 도달만 본다 (run_batch --reach-only). 해 고르기는 실제 실행과 같다(seam_path_q).
-    반환: 최대 IK 오차, tol·accept 넘는 점 수, 이웃 점 사이 관절 최대 변화(손목 뒤집힘 확인), 리밋 여유, 시작 자세 IK."""
+    """Isaac 없이 이음매 전체의 역기구학 도달만 본다 (run_batch --reach-only). 해 고르기는 실제 실행과 같다(seam_path_q).
+    반환: 최대 역기구학 오차, tol·accept 넘는 점 수, 이웃 점 사이 관절 최대 변화(손목 뒤집힘 확인), 리밋 여유, 시작 자세 역기구학."""
     qs, errs = seam_path_q(kin, expert, q0, accept, n)
     jump = float(np.abs(np.diff(qs, axis=0)).max()) if len(qs) > 1 else 0.0
     margin = float(np.minimum(qs - kin.lower, kin.upper - qs).min())
@@ -134,7 +134,7 @@ def reach_scan(kin: ChainKinematics, expert: ScriptedExpert, q0: np.ndarray, tol
 
 
 class SimLink:
-    """receiver와의 UDP 연결. 실측 메시지: q, rx, (새 receiver) seq, t(시뮬 시각), reset_id."""
+    """receiver와의 UDP 연결. 실측 메시지: q, rx, (새 receiver) seq, t(시뮬레이션 시각), reset_id."""
 
     def __init__(self, listen: str, send: str, nq: int):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -145,7 +145,7 @@ class SimLink:
         self.t0_wall = time.monotonic()
 
     def recv_latest(self, timeout: float = 0.5) -> dict | None:
-        """쌓인 실측 중 마지막 것 (없으면 timeout까지 기다림). 시뮬 시각이 없으면 받은 시각."""
+        """쌓인 실측 중 마지막 것 (없으면 timeout까지 기다림). 시뮬레이션 시각이 없으면 받은 시각."""
         r, _, _ = select.select([self.sock], [], [], timeout)
         if not r:
             return None
@@ -235,8 +235,8 @@ def scan_fixed(link: SimLink, q_hold: np.ndarray, scene: dict, reset_id: int, fo
 
 
 def joint_step(stepper: FollowerStepper, q_goal) -> np.ndarray | None:
-    """IK 없이 관절 목표로 한 주기 (전체 사이클의 홈 ↔ 대기 위치 관절 이동). 관절 속도 제한은 FollowerStepper와 같이
-    가장 큰 관절이 max_joint_step이 되도록 같은 비율로 줄인다. 다음 IK는 이 관절에서 시작한다.
+    """역기구학 없이 관절 목표로 한 주기 (전체 사이클의 홈 ↔ 대기 위치 관절 이동). 관절 속도 제한은 FollowerStepper와 같이
+    가장 큰 관절이 max_joint_step이 되도록 같은 비율로 줄인다. 다음 역기구학은 이 관절에서 시작한다.
     실측이 리밋 밖이거나 추종 오차가 max_track_error를 넘으면 FollowerStepper.step처럼 None (보내지 않음)."""
     q_goal = np.asarray(q_goal, dtype=float)
     if stepper.q_cmd is None:
@@ -267,14 +267,14 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
                 seam_path=None, wrist=None) -> tuple[Recorder, dict, str]:
     """에피소드 하나. 반환 (기록, 모재 배치가 반영된 시나리오, 결과: done | reach | place | scan | ik_failed | timeout | stopped).
 
-    make_driver(model, expert): 규칙 전문가 대신 토치 목표를 낼 구동기를 만든다 (policy_to_sim.py의 학습 정책).
+    make_driver(model, expert): 규칙 전문가 대신 토치 목표를 낼 구동기를 만든다 (policy_to_sim.py의 학습 모델).
     구동기는 step(dt, T_meas) → 전문가 step()과 같은 필드의 dict(+ 'extra': 기록에 더할 필드)와 done을 가진다.
     배치·도달 확인·시작 자세·lockstep·기록은 전문가 실행과 같다.
     wait_start(): 시작 자세에 놓은 뒤 True를 돌려줄 때까지 그 자세를 유지하며 기다린다 (공유 제어의 시작 트리거).
     'stop'을 돌려주면 시작하지 않고 결과 stopped. 구동기에 stopped가 참이면 결과도 stopped.
     full_cycle: 전체 사이클(weld_cycle.CycleDriver). 로봇을 시작 자세가 아니라 홈 자세에 놓고, 시작 트리거·접근·후퇴는
-    구동기의 상태기계가 맡는다. 구동기에 on_status가 있으면 매 주기 IK 결과를 넘기고, IK 실패로 바로 끝내지 않는다
-    (상태기계가 아크를 끄고 일시정지). 구동기에 result가 있으면 그것이 결과다.
+    구동기의 용접 단계 전이 모듈이 맡는다. 구동기에 on_status가 있으면 매 주기 역기구학 결과를 넘기고, 역기구학 실패로 바로 끝내지 않는다
+    (용접 단계 전이 모듈이 아크를 끄고 일시정지). 구동기에 result가 있으면 그것이 결과다.
     seam_path: seam_path.runtime.SeamPathSource면 구동기를 만들기 전에 추정 경로를 이음매 경로 모듈로 계산한다
     (capture 모드는 receiver 고정 카메라 캡처를 scan_fixed로 받음, 못 받으면 결과 scan). 없으면 시나리오 icp 그대로.
     wrist: sim_errors.wrist_sensing.IsaacWristFeed면 구동기를 만들기 전에 이 에피소드 모재(배치·경로 반영)로 시작하고,
@@ -303,7 +303,7 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
     rec = Recorder()
     bad, q_seam0 = check_reach(kin, expert, home_q, stepper.accept)
     if bad:
-        log(f'IK 도달 실패 (s, 오차): {bad}')
+        log(f'역기구학 도달 실패 (s, 오차): {bad}')
         return rec, model.scn, 'reach'
     scene = {'scenario': os.path.abspath(scenario_path), 's_arc': 0.0, 'T_nominal': model.scn['T_nominal'],
              'phase': expert.phase}
@@ -326,7 +326,7 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
     elif expert.weld_only:
         q_start, ok, err = kin.ik(to_se3(expert.start_pose()), q_seam0, iters=200)
         if not (ok or err <= stepper.tol):
-            log(f'시작 자세 IK 실패 (오차 {err:.4f})')
+            log(f'시작 자세 역기구학 실패 (오차 {err:.4f})')
             return rec, model.scn, 'reach'
         if not place_robot(link, q_start, scene, reset_id):
             log('로봇을 시작 자세에 놓지 못함 (receiver가 reset_q를 지원하는지, 실행 중인지 확인)')
@@ -385,7 +385,7 @@ def run_episode(link: SimLink, stepper: FollowerStepper, scn: dict, scenario_pat
             break
         if (driver or expert).done:
             result = getattr(driver, 'result', None) or ('done' if r['done'] else 'stopped' if getattr(driver, 'stopped', False)
-                      else 'timeout')     # 정책 구동기는 시간 한도로도 멈춘다
+                      else 'timeout')     # 모델 구동기는 시간 한도로도 멈춘다
             break
         if time.monotonic() - t_print > 0.2:
             err = np.linalg.norm(T_meas[:3, 3] - r['T_target'][:3, 3]) * 1e3
@@ -411,7 +411,7 @@ def main():
     ap.add_argument('--listen', default='127.0.0.1:9871')
     ap.add_argument('--sensor-seed', type=int, default=0, help='단면 센서 노이즈 난수 시드')
     ap.add_argument('--out', help='기록 파일 (.npz). 기본 outputs/scratch/episodes/<시나리오 이름>.npz')
-    ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
+    ap.add_argument('--full-cycle', action='store_true', help='용접 단계 전이 모듈로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     ap.add_argument('--resume-after', type=float, default=1.0, help='--full-cycle 일시정지 뒤 자동 재개까지 [s] (음수면 안 함)')
     paths.add_exp_arg(ap)                  # --seam-path capture의 캡처 폴더 기본값 <실험>/depth에만 씀

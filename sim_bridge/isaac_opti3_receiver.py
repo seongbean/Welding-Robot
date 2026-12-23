@@ -19,7 +19,7 @@ Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으�
   그래서 --scenario 없이 띄워 두고 run_batch.py로 여러 에피소드를 연달아 만들 수 있다.
 - 바로 놓기: 패킷에 reset_q(관절 자세)와 reset_id가 오면 로봇을 그 자세로 순간 이동시키고 목표도 그 자세로 둔다
   (같은 reset_id는 한 번만). 이후 답장에 reset_id를 붙여 보낸 쪽이 이전 에피소드의 실측과 구분하게 한다.
-- 답장: q(실측), rx(받은 목표 수), seq(물리 스텝 번호), t(시뮬 시각 = 스텝 × 물리 주기), reset_id.
+- 답장: q(실측), rx(받은 목표 수), seq(물리 스텝 번호), t(시뮬레이션 시각 = 스텝 × 물리 주기), reset_id.
   보내는 쪽은 t로 전문가를 진행하므로 Isaac이 느리거나 멈춰도 전문가가 앞서가지 않는다.
 - --lockstep: 보내는 쪽이 ack(응답한 seq)를 붙여 보내기 시작하면, 스텝마다 그 답을 받은 뒤에 다음 스텝을 밟는다
   (--lockstep-timeout 넘게 안 오면 그냥 진행하고, 다음 ack가 올 때까지 잠금을 푼다). --headless와 같이 쓰면
@@ -29,7 +29,7 @@ Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으�
   고정 = 에피소드마다 한 번(로봇 숨김). 찍는 스텝에서만 렌더하므로 --headless에서도 된다. 물리·패킷 흐름은 그대로.
   비교: python -m sim_errors.compare_depth (렌더 단면 vs 계산 단면). 가정값은 sim_errors/depth_camera.py.
 - --wrist-live (--exp/--depth-out과 같이): 손목 장마다 <depth>/wrist_live/에 바로 쓰고 답장에 'wrist' 알림
-  {seq, path, q, t}를 붙인다. 정책 실행기(policy_to_sim.py / shared_to_sim.py --sensor render)가 이 장으로 단면 관측을
+  {seq, path, q, t}를 붙인다. 모델 실행기(policy_to_sim.py / shared_to_sim.py --sensor render)가 이 장으로 단면 관측을
   만든다 (최종 검증, docs/final-validation.md). 관측 주기에 맞춰 --depth-period 0.1을 같이 준다.
 - --livestream: 이 PC에 창을 띄우지 않고 Isaac 화면(GUI 포함)을 WebRTC로 내보낸다. 다른 PC(노트북)의 Isaac Sim WebRTC
   Streaming Client에서 이 PC IP로 접속한다. 매 스텝 렌더한다. 리더를 노트북에 꽂는 구성은 docs/remote-leader.md.
@@ -69,12 +69,12 @@ ap.add_argument('--no-marker', action='store_true', help='목표 포즈 마커 �
 ap.add_argument('--scenario', help='모재 오차 시나리오 JSON (sim_errors/make_scenarios.py)')
 ap.add_argument('--depth-out', help='렌더 depth 기록 폴더 (wrist/, fixed/). 주면 depth 카메라를 켬')
 ap.add_argument('--exp', help='실험 ID: --depth-out 기본값을 outputs/experiments/<ID>/depth로')
-ap.add_argument('--depth-period', type=float, help='손목 카메라 찍는 주기 [s 시뮬 시각] (기본 depth_camera.WRIST)')
+ap.add_argument('--depth-period', type=float, help='손목 카메라 찍는 주기 [s 시뮬레이션 시각] (기본 depth_camera.WRIST)')
 ap.add_argument('--wrist-roi', type=int, help='손목 depth 저장 영역 한 변 [픽셀], 0 = 전체 (기본 256)')
 ap.add_argument('--no-wrist-cam', action='store_true', help='손목 카메라 끄기')
 ap.add_argument('--no-fixed-cam', action='store_true', help='고정 카메라 끄기')
 ap.add_argument('--wrist-live', action='store_true',
-                help='손목 장을 실시간 파일로 쓰고 답장에 알림 (정책 실행기 --sensor render). --exp/--depth-out 필요')
+                help='손목 장을 실시간 파일로 쓰고 답장에 알림 (모델 실행기 --sensor render). --exp/--depth-out 필요')
 ap.add_argument('--tack-shape', choices=('capsule', 'ellipsoid'), default='capsule',
                 help='가접 모양: capsule(기본, 예전과 같음) | ellipsoid(반축 길이/2·높이·높이 = 계산 단면 tack_height와 같은 모양, '
                      '최종 검증 권장). 실행기 raycast는 --raycast-tack-shape')

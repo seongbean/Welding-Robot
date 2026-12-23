@@ -77,7 +77,7 @@ class ChainKinematics:
         """베이스 기준 툴(TCP) 포즈."""
         return self.fk_flange(q) * self.tool
 
-    # --- IK (Damped Least Squares, pinocchio 공식 예제 방식) ---
+    # --- 역기구학 (Damped Least Squares, pinocchio 공식 예제 방식) ---
     def ik(self, T_target_tool: pin.SE3, q_seed: np.ndarray,
            iters: int = 20, eps: float = 1e-4, damp: float = 1e-3,
            dt: float = 0.5) -> tuple[np.ndarray, bool, float]:

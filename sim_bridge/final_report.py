@@ -16,7 +16,7 @@ Isaac 없이 저장된 기록만 읽는다 (실행은 policy_to_sim.py, shared_t
    - <run>/shared_none, <run>/shared_standard: Isaac (shared_to_sim.py --operator none | standard)
    - <run>/kin_none, <run>/kin_standard: 같은 시나리오 운동학 (learning.shared_kinematic --out으로 이 이름에).
      같은 실행의 Isaac 기록이 있으면 그 시나리오만 센다
-   - <run>/shared: 사람 세션 (SO-102 리더), 있으면 표에 더함
+   - <run>/shared: 작업자 시험 (SO-102 리더), 있으면 표에 더함
    채택 판단은 --r1 (기본 mlp_n100_s0) 대비 --candidate (기본 act_n100_s0)로, 잔차 실험과 같은 기준:
    (가) 작업자 없음에서 높이·작업각 남은 오차(Isaac 측정) 평균 10% 이상 감소 또는 (나) 가상 작업자 쥔 시간 20% 이상 감소,
    헛보정이 R1 + 1%p 이내, Isaac 렌더 중 잔차 p99 20 ms 이하, 후보 실행이 모두 끝까지. 비교는 두 실행에 다 있는 시나리오만.

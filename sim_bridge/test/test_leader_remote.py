@@ -284,6 +284,6 @@ def test_shared_runner_with_remote_leader(tmp_path):
     net = meta['leader_net']
     assert net['rx'] > 100 and net['keys'] >= 1 and net['peer'].startswith('127.0.0.1:')
     clutch = rec['clutch'].astype(bool)
-    assert clutch.any() and np.abs(rec['human_c']).max() > 0.01          # 원격 mock 리더 움직임이 사람 보정이 됨
+    assert clutch.any() and np.abs(rec['human_c']).max() > 0.01          # 원격 mock 리더 움직임이 공유 제어 보정이 됨
     assert any('준비됨' in n for n in snd.new_notes)                     # 실행기 콘솔 글이 노트북 창에도
     assert not isinstance(sys.stdout, TeeStdout)                         # 끝나면 콘솔을 되돌림

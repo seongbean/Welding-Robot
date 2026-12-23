@@ -1,6 +1,6 @@
 """모재 CAD: 시편군 네 개의 명목 형상(삼각형 메시, 표면 점·법선)과 명목 이음매.
 
-형상은 sim_errors.part_errors와 같은 단면 정의(PartErrorModel.sections)에서 만든다. 그래서 시뮬 모재와 CAD가
+형상은 sim_errors.part_errors와 같은 단면 정의(PartErrorModel.sections)에서 만든다. 그래서 시뮬레이션 모재와 CAD가
 같은 좌표계·치수를 쓰고, 다른 것은 CAD에 오차가 없다는 것뿐이다. 실기에서는 같은 geometry 사전(치수)을
 도면에서 채우면 된다.
 

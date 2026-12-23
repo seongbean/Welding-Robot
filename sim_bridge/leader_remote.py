@@ -2,7 +2,7 @@
 """리더 암을 다른 PC(노트북)에 꽂고 네트워크로 공유 제어에 쓰기: 노트북 송신기 + 데스크탑 수신 드라이버.
 
   [노트북]  SO-102 ─USB→ leader_remote.py ──UDP(관절·그리퍼·키, 100 Hz)──▶ [데스크탑] shared_to_sim.py --leader-udp
-                                          ◀──────── 응답(0.25 s마다) ────────   (FK·정책·잔차·Isaac은 모두 데스크탑)
+                                          ◀──────── 응답(0.25 s마다) ────────   (정기구학·모델·잔차·Isaac은 모두 데스크탑)
 
 노트북 (저장소를 받아 두고, Python + numpy + pyyaml + feetech-servo-sdk만 있으면 됨. pinocchio·torch·GPU 필요 없음):
   python sim_bridge\\leader_remote.py --port COM5 --to 192.168.0.10:9880
@@ -10,7 +10,7 @@
 데스크탑: shared_to_sim.py에 --port COM3 대신 --leader-udp 0.0.0.0:9880 (사용법은 docs/remote-leader.md)
 
 - 노트북은 보정(offsets·signs, weld_teleop/config/leader_so101_7axis.yaml)을 적용한 관절각 [rad]과 그리퍼 값(0 닫힘~1 열림)을
-  보낸다. FK는 데스크탑이 한다 (공유 제어 계산은 리더를 직접 꽂았을 때와 같음).
+  보낸다. 정기구학은 데스크탑이 한다 (공유 제어 계산은 리더를 직접 꽂았을 때와 같음).
 - 키: 이 창에 포커스를 두고 누른 키(s 시작, r 초기화, q 멈춤, c 클러치, o 잔차, n 건너뜀, x 비상정지)를 데스크탑 실행기에
   그대로 넣는다. UDP는 잃을 수 있어 키 하나를 KEY_REPEAT_S초 동안 모든 패킷에 다시 싣고, 받는 쪽이 번호로 한 번만 넣는다.
   데스크탑 콘솔 키도 그대로 된다. 종료는 Ctrl+C.
@@ -496,7 +496,7 @@ def print_status(s: Sender) -> None:
     else:
         head = s.desk_status or '데스크탑 연결됨'
         i = head.find('클러치')
-        if i > 0:                                             # 좁은 창에서도 클러치·사람 보정이 먼저 보이게
+        if i > 0:                                             # 좁은 창에서도 클러치·공유 제어 보정이 먼저 보이게
             head = head[i:] + ' | ' + head[:i].rstrip(' |')
     err = f' | 읽기 실패 {s.n_read_err}회: {s.last_err}' if s.n_read_err else ''
     print('\r' + fit(f'그리퍼 {grip} 키 {keys or "-"} | {head}{err}', width), end='', flush=True)

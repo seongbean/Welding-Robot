@@ -125,7 +125,7 @@ def test_episodes_back_to_back(setup):
                                        reset_id=100 + k, max_time=60, log=lambda *a, **kw: None)
         assert result == 'done', (p, result)
         rows = {kk: np.array(v) for kk, v in rec.rows.items()}
-        # 시뮬 시각으로 진행: 전문가 주기 = 물리 주기, 멈춰도 시간이 건너뛰지 않음
+        # 시뮬레이션 시각으로 진행: 전문가 주기 = 물리 주기, 멈춰도 시간이 건너뛰지 않음
         assert np.allclose(np.diff(rows['t']), DT, atol=1e-9)
         assert rows['phase'][0] == 'weld'
         res = {n: lv for n, lv, _ in check(rows, scn, track_tol_mm=2.0)}

@@ -111,7 +111,7 @@ def test_gap_held_when_tack_covers_patch():
 
 
 def test_live_file_and_isaac_feed(tmp_path):
-    """receiver 실시간 파일 → IsaacWristFeed: FK 자세로 잰 단면이 광선 추적 센서와 같고, 같은 장은 한 번만, 덮어쓴 장은 놓침."""
+    """receiver 실시간 파일 → IsaacWristFeed: 정기구학 자세로 잰 단면이 광선 추적 센서와 같고, 같은 장은 한 번만, 덮어쓴 장은 놓침."""
     scn = _scn('fillet_t')
     m = PartErrorModel(scn)
     ex = ScriptedExpert(m, np.eye(4), weld_only=True)

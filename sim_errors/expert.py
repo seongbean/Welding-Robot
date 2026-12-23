@@ -1,6 +1,6 @@
 """규칙 전문가 (privileged): 실제 경로를 알고 토치 목표 포즈를 만들며, 매 주기 정답을 함께 낸다.
 
-numpy만 사용. IK와 Isaac Sim 연결은 sim_bridge/expert_to_sim.py가 맡는다.
+numpy만 사용. 역기구학과 Isaac Sim 연결은 sim_bridge/expert_to_sim.py가 맡는다.
 
 단계: approach(시작점 위로) → descend(시작점으로) → weld(s 0→1, 아크 ON) → retract(위로) → done
 - 용접 구간만 (시나리오 episode.weld_only): weld → done. 로봇은 start_pose()(시작점 + 어긋남)에 바로 놓는다.
@@ -52,7 +52,7 @@ def apply_offset(T: np.ndarray, R_seam: np.ndarray, o) -> np.ndarray:
 class ScriptedExpert:
     def __init__(self, model: PartErrorModel, T_start: np.ndarray, rng: np.random.Generator | None = None,
                  weld_only: bool | None = None, mode: str | None = None):
-        """T_start: 시작 자세의 토치 포즈 (툴 롤 기준 방향). 용접 구간만 모드에서는 홈 자세 FK를 주고,
+        """T_start: 시작 자세의 토치 포즈 (툴 롤 기준 방향). 용접 구간만 모드에서는 홈 자세 정기구학을 주고,
         로봇은 start_pose()에 놓는다."""
         self.m = model
         self.ex = model.scn['expert']

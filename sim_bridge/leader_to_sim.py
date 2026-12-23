@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""리더 암(SO-102) → Isaac Sim opti3 텔레옵 (ROS 없이, Windows/Linux)
+"""리더 암(SO-102) → Isaac Sim opti3 텔레오퍼레이션 (ROS 없이, Windows/Linux)
 
-리더 서보 읽기 → 리더 FK → 클러치·상대 매핑 → opti3 IK → 관절 목표를 UDP로 Isaac Sim에 보낸다.
+리더 서보 읽기 → 리더 정기구학 → 클러치·상대 매핑 → opti3 역기구학 → 관절 목표를 UDP로 Isaac Sim에 보낸다.
 Isaac Sim 쪽은 isaac_opti3_receiver.py가 받아서 /World/indy 관절에 넣고, 실측 관절값을 돌려보낸다.
 config는 ROS 노드와 같은 파일(weld_teleop/config/*.yaml)을 쓴다.
 

@@ -13,7 +13,7 @@
 - 이미 있는 에피소드(.npz)는 건너뛴다 (중단 후 같은 명령으로 이어서). 다시 만들려면 --overwrite.
 - 에피소드마다 check_episode 8항목을 돌려 <out>/batch_report.json에 남긴다. 실패한 에피소드는 ok=false와 이유가
   적히고 learning/to_lerobot.py가 뺀다. 주의는 통과로 본다.
-- 묶음 통계 (강도별): 개수·통과, 정답 크기 백분위, 단면 측정 실패율, IK 경고 비율, 추종 오차 95%, 용접 시간.
+- 묶음 통계 (강도별): 개수·통과, 정답 크기 백분위, 단면 측정 실패율, 역기구학 경고 비율, 추종 오차 95%, 용접 시간.
 - receiver는 --scenario 없이 띄운다. 시나리오는 패킷으로 바뀐다. --headless --lockstep이면 실시간보다 빠르다.
 """
 from __future__ import annotations
@@ -72,7 +72,7 @@ def summary(eps: list[dict]) -> str:
                    if k in ('clean', 'single', 'mixed', 'hard', '') else 9)
     lines.append(f'{"강도":<8}{"개수":>5}{"통과":>5}{"주의":>5}'
                  f'{"좌우 최대 mm":>18}{"높이 최대 mm":>18}{"작업각 deg":>18}'
-                 f'{"측정 실패":>9}{"IK 경고":>8}{"추종 95% mm":>16}{"용접 s":>12}')
+                 f'{"측정 실패":>9}{"역기구학 경고":>8}{"추종 95% mm":>16}{"용접 s":>12}')
     pct = lambda v: f'{np.percentile(v, 50):5.2f}/{np.percentile(v, 99):5.2f}'  # noqa: E731
     for k in kinds + ['전체']:
         g = eps if k == '전체' else [e for e in eps if e['kind'] == k]
@@ -111,7 +111,7 @@ def family_of(name: str) -> str:
 
 
 def reach_only(files: list[str], args) -> int:
-    """시나리오마다 자동 배치 → 이음매 41점 IK·시작 자세 IK. Isaac 실행 전에 몇 분이면 끝난다."""
+    """시나리오마다 자동 배치 → 이음매 41점 역기구학·시작 자세 역기구학. Isaac 실행 전에 몇 분이면 끝난다."""
     if not args.follower_urdf:
         sys.exit('--reach-only에는 --follower-urdf가 필요합니다')
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -190,7 +190,7 @@ def main(argv=None):
     ap.add_argument('--overwrite', action='store_true')
     ap.add_argument('--report-only', action='store_true', help='실행 없이 있는 에피소드로 보고서만')
     ap.add_argument('--reach-only', action='store_true',
-                    help='Isaac 없이 opti3 IK 도달만 점검 (--follower-urdf 필요). <out>/reach_report.json')
+                    help='Isaac 없이 opti3 역기구학 도달만 점검 (--follower-urdf 필요). <out>/reach_report.json')
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
     resolve_args(ap, args)

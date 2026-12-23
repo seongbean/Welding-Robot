@@ -28,7 +28,7 @@ T 필릿이 아닌 시편군의 묶음 파일 이름에는 군 머리말(corner_
 (강도, 직선/위빙 모드, 시작 어긋남, 실행 섭동, 학습·검증·시험 나눔)을 붙인다. 모두 용접 구간만 담는다.
 
 요약 표는 토치가 진행도 s에 있을 때(s_arc = s)의 정답 크기를 시나리오별로 구한 뒤 백분위로 보여 준다.
-실측값이 1~99% 범위 안에 들면 시뮬 분포가 현실을 덮는 것이다.
+실측값이 1~99% 범위 안에 들면 시뮬레이션 분포가 현실을 덮는 것이다.
 """
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def main(argv=None):
                     help='--batch 혼합·가혹 오차 범위 배율 (기본 1, 예: 2 = 학습 범위의 2배, 분포 밖 시험)')
     ap.add_argument('--cam-bias', type=lambda v: [float(x) for x in v.split(',')], metavar='좌우,높이,작업각,진행각',
                     help='손목 카메라 외부 보정 오차 [mm, mm, deg, deg]를 모든 시나리오에 같게 넣는다 '
-                         '(기본 정책이 틀리는 오차, 예: 0,0.5,1,0). 난수 순서는 그대로')
+                         '(경로 오차 보정 모델이 틀리는 오차, 예: 0,0.5,1,0). 난수 순서는 그대로')
     paths.add_exp_arg(ap)
     args = ap.parse_args(argv)
     if args.cam_bias is not None and len(args.cam_bias) != 4:

@@ -12,7 +12,7 @@ def test_scene_points_match_follower_tool():
     d = np.load(os.path.join(REPO, 'sim_bridge', 'geometry', 'opti3_scene_points.npz'))
     with open(os.path.join(REPO, 'weld_teleop', 'config', 'follower_opti3.yaml'), encoding='utf-8') as f:
         fo = yaml.safe_load(f)['follower_ik_node']['ros__parameters']
-    assert np.allclose(d['tip'], fo['tool_xyz'], atol=1e-4)            # 장면 weld_tip = IK 툴 팁
+    assert np.allclose(d['tip'], fo['tool_xyz'], atol=1e-4)            # 장면 weld_tip = 역기구학 툴 팁
     assert {f'link{i}' for i in range(1, 7)} <= set(d.files)
     torch = d['torch']
     assert len(torch) > 1000

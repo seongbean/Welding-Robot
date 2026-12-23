@@ -112,7 +112,7 @@ class ConstResidual:
 @pytest.mark.parametrize('operator', [None, 'none', 'standard'])
 def test_integrated_full_cycle(tmp_path, monkeypatch, operator):
     """operator=None: 사람(mock 리더)이 s로 시작하고 클러치를 쥔다. 'none'·'standard': --operator로 사람 없이 시작 트리거 자동,
-    단면 분실 고장으로 일시정지했다가 자동 재개한다 ('none'은 사람 보정 0, 'standard'는 가상 작업자가 용접 단계에서만 개입)."""
+    단면 분실 고장으로 일시정지했다가 자동 재개한다 ('none'은 공유 제어 보정 0, 'standard'는 가상 작업자가 용접 단계에서만 개입)."""
     auto = operator is not None
     from expert_to_sim import build_stepper
     path, _ = short_scenario(tmp_path)
@@ -145,7 +145,7 @@ def test_integrated_full_cycle(tmp_path, monkeypatch, operator):
     files = sorted(out.glob('*.npz'))
     assert len(files) == 1 and not files[0].name.endswith('.failed.npz'), files
     rec, scn, meta = load_episode(str(files[0]))
-    # 상태기계: 홈 → 접근 → 점화 → 용접 → 크레이터 → 후퇴 → 홈
+    # 용접 단계 전이 모듈: 홈 → 접근 → 점화 → 용접 → 크레이터 → 후퇴 → 홈
     assert meta['runner'] == 'isaac_shared_cycle' and meta['cycle']['result'] == 'done'
     phase = rec['phase'].astype(str)
     seq = [phase[0]] + [p for a, p in zip(phase[:-1], phase[1:]) if p != a]
@@ -169,7 +169,7 @@ def test_integrated_full_cycle(tmp_path, monkeypatch, operator):
     rc = rec['residual_c'][weld]
     assert np.allclose(rc[-1], ConstResidual.C)
     assert np.allclose(rec['policy_c'][weld], rec['base_c'][weld] + rec['shared_c'][weld])
-    # 사람 개입(mock 리더 + 클러치)도 같이. 작업자 none이면 사람 보정 0, 용접 밖 행은 사람 보정이 없음(NaN)
+    # 사람 개입(mock 리더 + 클러치)도 같이. 작업자 none이면 공유 제어 보정 0, 용접 밖 행은 공유 제어 보정이 없음(NaN)
     if operator == 'none':
         assert np.abs(rec['human_c'][weld]).max() == 0.0
     elif operator is None:
@@ -190,7 +190,7 @@ def test_integrated_full_cycle(tmp_path, monkeypatch, operator):
 
 @pytest.mark.parametrize('key,result', [('n', 'stopped'), ('x', 'fault:estop'), ('q', 'stopped')])
 def test_human_cycle_ends_before_weld(tmp_path, monkeypatch, key, result):
-    """사람 세션 --full-cycle: 시작 전 대기에서 n(건너뜀)·x(비상정지)·q(끝내기)로 끝나도 실행기가 죽지 않는다
+    """작업자 시험 --full-cycle: 시작 전 대기에서 n(건너뜀)·x(비상정지)·q(끝내기)로 끝나도 실행기가 죽지 않는다
     (용접 단계가 없는 기록이라 개입 통계에서 clutch 필드가 없어 KeyError로 남은 시나리오가 모두 멈췄음)."""
     from expert_to_sim import build_stepper
     path, _ = short_scenario(tmp_path)

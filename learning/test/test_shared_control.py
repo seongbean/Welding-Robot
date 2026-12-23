@@ -1,4 +1,4 @@
-"""공유 제어 규칙(클러치·유지 오프셋·초기화·한도), 리더 매핑, 잔차 학습 프레임, 기본 정책 해시 확인."""
+"""공유 제어 규칙(클러치·유지 오프셋·초기화·한도), 리더 매핑, 잔차 학습 프레임, 경로 오차 보정 모델 해시 확인."""
 import copy
 import json
 
@@ -91,7 +91,7 @@ def make_scn(length=0.04, seed=3):
 
 
 def test_shared_driver_records_labels_and_residual_frames():
-    """사람이 1초부터 2초까지 높이를 올리고 놓은 뒤 3초에 초기화: 정답 = 적용 사람 보정, 목표 = 정책 + 사람."""
+    """사람이 1초부터 2초까지 높이를 올리고 놓은 뒤 3초에 초기화: 정답 = 적용 공유 제어 보정, 목표 = 모델 + 사람."""
     scn = make_scn()
     model = PartErrorModel(scn)
     expert = ScriptedExpert(model, np.eye(4), np.random.default_rng(0))
@@ -131,7 +131,7 @@ def test_shared_driver_records_labels_and_residual_frames():
 
 
 def test_residual_frames_label_adds_residual_output():
-    """잔차를 켜고 모은 기록: 정답 = 잔차 출력 + 사람 보정 (사람이 잔차 위에 더한 값까지)."""
+    """잔차를 켜고 모은 기록: 정답 = 잔차 출력 + 공유 제어 보정 (사람이 잔차 위에 더한 값까지)."""
     scn = make_scn()
     model = PartErrorModel(scn)
     expert = ScriptedExpert(model, np.eye(4), np.random.default_rng(0))

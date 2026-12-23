@@ -20,7 +20,7 @@
 - LeRobotDataset (pip install "lerobot[dataset]"이 있으면): <out>/lerobot, repo_id local/<폴더 이름>, fps 10,
   observation.state(61), action(7), task = "<시편군> weld (weave|straight)" (예: T fillet, corner fillet).
   나눔은 <out>/splits.json.
-  나중에 ACT·Diffusion 등 LeRobot 정책과 비교할 때 쓴다.
+  나중에 ACT·Diffusion 등 LeRobot 모델과 비교할 때 쓴다.
 """
 from __future__ import annotations
 

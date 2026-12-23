@@ -134,7 +134,7 @@ def test_rig_conventions_and_files(tmp_path, monkeypatch):
 
 
 def test_rig_survives_empty_and_failed_frames(tmp_path, monkeypatch):
-    """depth가 처음 몇 번 비어 있으면 더 렌더해서 찍고, 끝내 비면 오류를 출력하고 넘어간다 (시뮬은 계속)."""
+    """depth가 처음 몇 번 비어 있으면 더 렌더해서 찍고, 끝내 비면 오류를 출력하고 넘어간다 (시뮬레이션은 계속)."""
     stage = Usd.Stage.Open(os.path.join(REPO, 'assets', 'isaac', 'opti3_welding_scene', 'posco_torch.usd'))
     omni = types.ModuleType('omni')
     omni.replicator = types.ModuleType('omni.replicator')
