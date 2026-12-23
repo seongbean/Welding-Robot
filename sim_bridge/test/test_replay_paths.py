@@ -86,8 +86,8 @@ def test_operator_none_records_residual_only(shared_record):
 
 def test_paths_gain_and_values(shared_record):
     rec, scn, _ = shared_record
-    p1 = episode_paths(rec, scn, gain=1.0)
-    p10 = episode_paths(rec, scn, gain=10.0)
+    p1 = episode_paths(rec, scn, gain=1.0, lift=0.0)
+    p10 = episode_paths(rec, scn, gain=10.0, lift=0.0)
     n = len(p1['idx'])
     assert n > 10 and set(p1['curves']) == set(CURVES)
     for k in CURVES:
@@ -120,3 +120,29 @@ def test_seam_lines_full(shared_record):
     b = seam_lines(m, 0.5, gain=5.0)
     assert a['true'].shape == (121, 3) and np.allclose(a['est'], b['est'])
     assert np.allclose(b['true'] - b['est'], 5 * (a['true'] - a['est']), atol=1e-9)
+    c = seam_lines(m, 0.5, gain=5.0, lift=0.01)                  # 띄우면 두 선이 같이 이음매 높이 방향으로 10 mm
+    _, R = m.seam_est(np.linspace(0, 1, 121))
+    d = np.einsum('nji,nj->ni', R, c['est'] - b['est'])
+    assert np.allclose(d, [0, 0, 0.01], atol=1e-12) and np.allclose(c['true'] - c['est'], b['true'] - b['est'])
+
+
+def test_auto_lift_keeps_lines_out_of_plates(shared_record):
+    """자동 lift: 키운 선이 모두 필릿 두 판 밖(|좌우| ≤ 높이)에 오고, 가접 높이보다 더 뜬다. 상대 위치는 lift 0과 같다."""
+    rec, scn, _ = shared_record
+    m = PartErrorModel(scn)
+    assert not m.butt
+    p0 = episode_paths(rec, scn, gain=5.0, lift=0.0)
+    pa = episode_paths(rec, scn, gain=5.0)
+    tack = max(t['height'] for t in scn['shape']['tacks'])
+    assert pa['lift'] > tack
+    R, e = pa['R_est'], rec['e'][pa['idx']]
+    for k in CURVES:
+        d = np.einsum('nji,nj->ni', R, pa['curves'][k] - p0['curves']['est'])     # 추정 경로(띄우기 전) 기준
+        d[:, 1:] -= e[:, 1:]                                                       # 실제 이음매(판이 만나는 곳) 기준
+        assert (np.abs(d[:, 1]) <= d[:, 2] + 1e-9).all(), k
+        assert np.allclose(pa['curves'][k] - pa['curves']['est'], p0['curves'][k] - p0['curves']['est'], atol=1e-12)
+    for a in (0.0, 0.5, 1.0):
+        sl = seam_lines(m, a, gain=5.0, lift=pa['lift'])
+        _, Rg = m.seam_est(np.linspace(0, 1, 121))
+        dg = np.einsum('nji,nj->ni', Rg, sl['true'] - seam_lines(m, a, gain=0.0)['est'])
+        assert (np.abs(dg[:, 1]) <= dg[:, 2]).all()
