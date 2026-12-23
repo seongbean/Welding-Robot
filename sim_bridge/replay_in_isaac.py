@@ -1,7 +1,7 @@
 """Isaac Sim 쪽: 에피소드 기록(.npz)을 다시 틀어 실제 이음매·추정 경로와 보정 출력을 3D 선으로 본다.
 
 Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으로 실행한다 (추가 설치 없음, 실행기·receiver 필요 없음).
-  C:\\isaacsim\\python.bat sim_bridge\\replay_in_isaac.py <기록.npz 또는 폴더> [--gain 10] [--speed 2]
+  C:\\isaacsim\\python.bat sim_bridge\\replay_in_isaac.py <기록.npz 또는 폴더> [--gain 5] [--speed 2]
 
 - 장면(posco_torch.usd)을 열고 기록에 남은 시나리오(모재 배치, 실제로 쓴 추정 경로 icp)로 모재를 다시 놓는다.
   기록에 관절 실측(q_meas, Isaac 실행 기록)이 있으면 로봇을 그 관절값으로 움직인다 (물리로 따라가지 않고 순간 이동).
@@ -10,8 +10,11 @@ Isaac Sim 6.1 standalone 스크립트. Isaac Sim에 들어 있는 파이썬으�
   주황 = + 잔차 모델 출력, 자홍 = 최종(공유 제어 보정까지 더하고 한도를 적용한 합계), 흰색 = 실측 토치(위빙·토치 높이 뺌).
   초록·주황·자홍·흰색은 지금까지 지나온 자취, 빨강·파랑은 이음매 전체. 지금 위치에는 파랑 → 초록 → 주황 → 자홍
   순서로 이은 굵은 짧은 선(보정 벡터)을 그린다.
-- --gain: 추정 경로 기준 좌우·높이 차이를 몇 배로 그릴지 (기본 10). 오차·보정이 0.1~5 mm라 1배로는 선 굵기에 묻힌다.
-  추정 경로 자체는 실제 위치 그대로다. 모재·로봇은 실제 크기라, 배율을 키우면 선이 모재에서 떠 보인다.
+- --gain: 추정 경로 기준 좌우·높이 차이를 몇 배로 그릴지 (기본 5). 오차·보정이 0.1~5 mm라 1배로는 선 굵기에 묻힌다.
+  모재·로봇은 실제 크기다.
+- --lift: 모든 선(추정 경로 포함)을 이음매 높이 방향(필릿: 두 판의 이등분, 맞대기·파이프: 위)으로 같이 띄우는 높이 [mm].
+  기본 auto = 키운 선이 모재에 묻히지 않고 가접 위로 지나가는 최소값 (기록마다 콘솔에 찍음). 선끼리의 상대 위치는 그대로이고
+  띄운 만큼 토치 팁보다 위에 보인다. 0이면 이음매 위치 그대로 (묻힐 수 있음). --plates hide는 모재를 숨긴다.
 - 값 패널(창 "Replay corrections"): 지금 행의 축별 값 [mm, mm, deg, deg] (정답, 경로 오차 보정 모델, 잔차 모델,
   공유 제어, 한도 후 합, 최종). 같은 표를 콘솔에도 0.5초마다 찍는다. 패널 글은 Kit 기본 글꼴에 한글이 없어 영어로 쓴다.
 - Isaac 창의 일시정지(Pause)를 누르면 재생도 멈춘다. 끝나면 --hold초 기다린 뒤 다음 기록으로, 마지막 기록은 창을 닫을 때까지
@@ -34,12 +37,14 @@ ap.add_argument('episodes', nargs='+', help='에피소드 기록 .npz 또는 그
 ap.add_argument('--only', help='파일 이름에 이 글자가 든 기록만')
 ap.add_argument('--limit', type=int, help='앞에서 몇 개만')
 ap.add_argument('--include-failed', action='store_true', help='.failed.npz 기록도 재생')
-ap.add_argument('--gain', type=float, default=10.0, help='추정 경로 기준 좌우·높이 차이 배율 (기본 10)')
+ap.add_argument('--gain', type=float, default=5.0, help='추정 경로 기준 좌우·높이 차이 배율 (기본 5)')
+ap.add_argument('--lift', default='auto', help="선을 이음매 높이 방향으로 띄우는 높이 [mm] 또는 auto(기본: 모재에 안 묻히는 최소값)")
+ap.add_argument('--plates', choices=('solid', 'hide'), default='solid', help='모재(판·가접) 표시: solid(기본) | hide')
 ap.add_argument('--speed', type=float, default=1.0, help='재생 속도 배수 (시뮬레이션 시각 기준, 기본 1)')
 ap.add_argument('--hold', type=float, default=3.0, help='기록 하나가 끝난 뒤 다음 기록까지 기다리는 시간 [s]')
 ap.add_argument('--loop', action='store_true', help='마지막 기록 뒤 처음부터 다시')
 ap.add_argument('--exit-at-end', action='store_true', help='마지막 기록이 끝나면 Isaac을 닫음')
-ap.add_argument('--width', type=float, default=0.0015, help='선 굵기 [m]')
+ap.add_argument('--width', type=float, default=0.0006, help='선 굵기 [m] (기본 0.6 mm, 지금 위치의 보정 벡터는 2배)')
 ap.add_argument('--no-robot', action='store_true', help='관절 실측이 있어도 로봇을 움직이지 않음')
 ap.add_argument('--no-panel', action='store_true', help='값 패널 창을 띄우지 않음')
 ap.add_argument('--no-view', action='store_true', help='시점을 이음매 쪽으로 맞추지 않음')
@@ -50,6 +55,11 @@ ap.add_argument('--base-link', default='/World/indy/link0', help='URDF base_fram
 ap.add_argument('--tack-shape', choices=('capsule', 'ellipsoid'), default='capsule',
                 help='가접 모양 (receiver --tack-shape와 같게: 최종 검증 기록은 ellipsoid)')
 args = ap.parse_args()
+if args.lift != 'auto':
+    try:
+        float(args.lift)
+    except ValueError:
+        ap.error('--lift는 숫자(mm) 또는 auto')
 
 
 def find_files() -> list[str]:
@@ -232,8 +242,9 @@ class Panel:
                         with ui.HStack(height=20):
                             ui.Label(PANEL_NAMES[k], width=190)
                             self.cells[k] = [ui.Label('-', width=85) for _ in range(4)]
-                    ui.Label(f'lines: red true seam, blue estimated path, green path-error model, orange +residual, '
-                             f'magenta final, white measured torch. lateral/height x{args.gain:g}', word_wrap=True)
+                    ui.Label('lines: red true seam, blue estimated path, green path-error model, orange +residual, '
+                             'magenta final, white measured torch. lateral/height magnified, all lines lifted together',
+                             word_wrap=True)
             self.ok = True
         except Exception as e:      # 패널은 보조: 실패해도 재생은 계속
             print(f'[replay] 값 패널을 만들지 못함 ({e}), 콘솔 표만 씁니다')
@@ -275,7 +286,7 @@ print('[replay] 선: 빨강 실제 이음매, 파랑 추정 경로, 초록 경�
 
 def load(path: str):
     rows, scn, meta = load_episode(path)
-    P = episode_paths(rows, scn, gain=args.gain)
+    P = episode_paths(rows, scn, gain=args.gain, lift=None if args.lift == 'auto' else float(args.lift) * 1e-3)
     if len(P['idx']) < 2:
         print(f'[replay] 건너뜀 (용접 행이 없음): {os.path.basename(path)}')
         return None
@@ -284,6 +295,8 @@ def load(path: str):
     UsdGeom.Xform.Define(stage, ROOT).AddTransformOp().Set(base_m)
     model = PartErrorModel(scn)
     wp = Workpiece(model)
+    if args.plates == 'hide':
+        UsdGeom.Imageable(stage.GetPrimAtPath(f'{ROOT}/workpiece')).MakeInvisible()
     curves = {k: make_curve(f'{ROOT}/{k}', COLORS[k], args.width) for k in CURVES}
     vec = {k: make_curve(f'{ROOT}/now_{k}', COLORS[k], 2 * args.width) for k in ('base', 'residual', 'final')}
     q = None
@@ -302,6 +315,7 @@ def load(path: str):
     print(f'\n[replay] {os.path.basename(path)}: {len(P["idx"])}행, {P["t"][-1] - P["t"][0]:.1f} s, '
           f'경로 오차 보정 모델 {meta.get("policy_tag") or short(meta.get("policy"))}, 잔차 {short(res.get("path"))}, '
           f'작업자 {meta.get("leader", "-")}, 카메라 보정 오차 {meta.get("cam_bias", "-")}, 결과 {meta.get("result", "-")}')
+    print(f'[replay] 선 배율 x{args.gain:g}, 띄운 높이 {P["lift"] * 1e3:.1f} mm' + (' (auto)' if args.lift == 'auto' else ''))
     return {'name': os.path.basename(path), 'P': P, 'model': model, 'wp': wp, 'curves': curves, 'vec': vec, 'q': q,
             'seam_s_arc': None}
 
@@ -310,7 +324,7 @@ def draw(ep: dict, i: int) -> None:
     P = ep['P']
     s_arc = float(P['s_arc'][i])
     if ep['wp'].update(s_arc) or ep['seam_s_arc'] is None:
-        lines = seam_lines(ep['model'], s_arc, gain=args.gain)
+        lines = seam_lines(ep['model'], s_arc, gain=args.gain, lift=P['lift'])
         set_curve(ep['curves']['true'], lines['true'])
         set_curve(ep['curves']['est'], lines['est'])
         ep['seam_s_arc'] = s_arc
@@ -350,7 +364,7 @@ def run_episode(ep: dict) -> bool:
             draw(ep, i)
             i_drawn = i
         if now - t_print > 0.5:
-            head = f'{ep["name"]}  t {t[i]:6.1f} s  s {P["s"][i]:.3f}'
+            head = f'{ep["name"]}  t {t[i]:6.1f} s  s {P["s"][i]:.3f}  (lines x{args.gain:g}, lifted {P["lift"] * 1e3:.1f} mm)'
             panel.show(head, P['values'], i)
             print(head + '\n  ' + '\n  '.join(value_table(P['values'], i)), flush=True)
             t_print = now

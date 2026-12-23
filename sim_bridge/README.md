@@ -168,14 +168,18 @@ python sim_bridge\cycle_reach.py outputs\experiments\<실험>\batch --follower-u
 에피소드 기록(.npz)을 Isaac 화면에서 다시 튼다. 실행기·receiver는 필요 없고 Isaac 파이썬으로 바로 실행한다.
 
 ```bat
-C:\isaacsim\python.bat sim_bridge\replay_in_isaac.py outputs\experiments\<실험>\runs\<모델>\shared_none [--only butt] [--gain 10] [--speed 2] [--tack-shape ellipsoid]
+C:\isaacsim\python.bat sim_bridge\replay_in_isaac.py outputs\experiments\<실험>\runs\<모델>\shared_none [--only butt] [--gain 5] [--speed 2] [--tack-shape ellipsoid]
 ```
 
 - 기록의 시나리오(Isaac 배치, 실제로 쓴 추정 경로)로 모재를 놓고, 관절 실측(`q_meas`)으로 로봇을 움직이며 선을 그린다.
   빨강 = 실제 이음매, 파랑 = 추정 경로, 초록 = 경로 오차 보정 모델 출력, 주황 = + 잔차 모델 출력, 자홍 = 최종
   (공유 제어 보정까지 더하고 한도를 적용한 합계), 흰색 = 실측 토치(위빙·토치 높이 뺌). 지금 위치에는 파랑 → 초록 → 주황 → 자홍을
   잇는 굵은 짧은 선(보정 벡터)이 있다.
-- 오차·보정이 0.1~5 mm라 `--gain`(기본 10)배로 추정 경로 기준 좌우·높이 차이를 키워 그린다 (추정 경로·모재·로봇은 실제 크기).
+- 오차·보정이 0.1~5 mm라 `--gain`(기본 5)배로 추정 경로 기준 좌우·높이 차이를 키워 그린다 (모재·로봇은 실제 크기).
+  이음매는 판이 만나는 곳이라 키운 선이 판 안쪽으로 가면 묻힌다. 그래서 모든 선(추정 경로 포함)을 이음매 높이 방향(필릿: 두 판의
+  이등분, 맞대기·파이프: 위)으로 같이 `--lift` 띄운다. 기본 auto = 선이 판 밖에 오고 가접 위로 지나가는 최소값 (기록마다 콘솔에
+  찍음, 배율 5에서 15 mm 안팎). 선끼리의 상대 위치는 그대로이고 띄운 만큼 토치 팁보다 위에 보인다. `--lift 0`은 이음매 위치 그대로,
+  `--plates hide`는 모재를 숨긴다. 선 굵기 `--width`(기본 0.6 mm).
 - 값 패널 창 "Replay corrections"과 콘솔에 지금 행의 축별 값 [mm, mm, deg, deg]: 정답, 경로 오차 보정 모델, 잔차 모델, 공유 제어,
   잔차+공유(한도 후), 최종. 패널 글은 Kit 기본 글꼴에 한글이 없어 영어다.
 - Isaac 창의 Pause로 재생을 멈춘다. 기록 사이 `--hold`초(기본 3), 마지막 장면은 창을 닫을 때까지 둔다 (`--loop`, `--exit-at-end`).
