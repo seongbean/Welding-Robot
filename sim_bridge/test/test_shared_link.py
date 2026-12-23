@@ -74,7 +74,7 @@ def test_shared_runner_records_intervention(tmp_path, monkeypatch):
     assert meta['human']['pos_scale'] == 0.1
     clutch = rec['clutch'].astype(bool)
     assert clutch[0] and not clutch[-1] and rec['reset_event'].sum() == 1
-    assert np.abs(rec['human_c']).max() > 0.01                   # mock 리더가 움직여 사람 보정이 생김
+    assert np.abs(rec['human_c']).max() > 0.01                   # mock 리더가 움직여 공유 제어 보정이 생김
     assert np.allclose(rec['policy_c'], rec['base_c'] + rec['residual_c'] + rec['human_c'])
     fr = residual_frames(rec)
     assert len(fr['obs']) > 10 and np.isfinite(fr['obs']).all()

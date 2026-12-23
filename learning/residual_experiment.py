@@ -2,7 +2,7 @@
 """잔차 모델 비교 실험 R0~R4 (운동학): 데이터 → 학습 → 시험 → 보고서를 한 명령으로.
 
 docs/residual-imitation.md "평가 계획"과 Claude Doc "잔차 모델이 학습할 오차"의 첫 실험 구성을 따른다.
-기본 정책 base-v1은 고정, 기본 정책이 틀리는 오차는 손목 카메라 외부 보정 치우침(--cam-bias, 모든 에피소드에 같게),
+경로 오차 보정 모델 base-v1은 고정, 경로 오차 보정 모델이 틀리는 오차는 손목 카메라 외부 보정 치우침(--cam-bias, 모든 에피소드에 같게),
 가상 작업자는 한 종류(--operator standard).
 
 사용법 (저장소 루트에서, torch 필요)
@@ -255,7 +255,7 @@ class GpuSampler:
 
 def latency_bench(residual: str, r0_dir: str, device: str = 'auto', calls: int = 600, warmup: int = 20,
                   period: float = 0.1, label: str = '') -> dict:
-    """잔차 모델을 device에 올리고 R0 기록의 정책 주기 관측을 차례로 넣어 한 번 부르는 시간을 잰다.
+    """잔차 모델을 device에 올리고 R0 기록의 모델 주기 관측을 차례로 넣어 한 번 부르는 시간을 잰다.
     period > 0이면 실제 제어처럼 그 주기에 맞춰 부른다 (쉬는 동안 GPU 클럭이 내려가는 효과까지 포함).
     에피소드가 바뀌면 reset(). 앞 warmup번(첫 호출 준비 시간)은 버린다."""
     import platform
@@ -595,8 +595,8 @@ def main(argv=None):
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--stage', default='all', help='data,train,eval,latency,unseen,report 중 쉼표로 (기본 all)')
-    ap.add_argument('--policy', help='기본 정책 (기본 <실험>/runs/base-v1/policy.pt)')
-    ap.add_argument('--base-tag', default='base-v1', help="고정 기본 정책 이름 (''이면 확인 안 함)")
+    ap.add_argument('--policy', help='경로 오차 보정 모델 (기본 <실험>/runs/base-v1/policy.pt)')
+    ap.add_argument('--base-tag', default='base-v1', help="고정한 경로 오차 보정 모델 이름 (''이면 확인 안 함)")
     ap.add_argument('--scenarios', help='시나리오 폴더 (기본 <실험>/batch)')
     ap.add_argument('--cam-bias', default='0,0.5,1,0', help='고정 치우침 [mm, mm, deg, deg] (기본 높이 0.5 mm, 작업각 1°)')
     ap.add_argument('--random-bias', default='0.5,0.5,1,1', help='시험 B 에피소드별 치우침 ± [mm, mm, deg, deg]')
@@ -667,7 +667,7 @@ def main(argv=None):
         with open(cfg_path, 'w', encoding='utf-8') as f:
             json.dump(data_cfg, f, ensure_ascii=False, indent=1)
         if policy not in RULES and not os.path.isfile(policy):
-            sys.exit(f'기본 정책이 없음: {policy} (docs/policies.md의 Release base-policy-v1 policy.pt)')
+            sys.exit(f'경로 오차 보정 모델이 없음: {policy} (docs/policies.md의 Release base-policy-v1 policy.pt)')
         sh(kin + ['--split', 'train', '--pick', str(args.train_pick), '--operator', args.operator,
                   '--out', os.path.join(ep, 'train_standard')], os.path.join(logs, 'data.log'))
         sh(kin + ['--split', 'val', '--pick', str(args.val_pick), '--operator', args.operator,
@@ -795,7 +795,7 @@ def main(argv=None):
         print(f'unseen 끝 ({time.time() - t0:.0f} s)', flush=True)
 
     if 'report' in stages:
-        desc = (f'기본 정책 {args.base_tag}, 고정 치우침 {args.cam_bias} [mm, mm, deg, deg], 작업자 {args.operator}, '
+        desc = (f'경로 오차 보정 모델 {args.base_tag}, 고정 치우침 {args.cam_bias} [mm, mm, deg, deg], 작업자 {args.operator}, '
                 f'학습 기록 시편군마다 {args.train_pick}개(합 {4 * int(args.train_pick)}개) 중 앞 N개, '
                 f'시험 시편군마다 {args.test_pick}개, '
                 f'시험 B 에피소드별 치우침 ±{args.random_bias}.')

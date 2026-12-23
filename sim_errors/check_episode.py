@@ -7,7 +7,7 @@
 
 점검 항목 (통과/주의/실패)
   1. 단계 순서      approach → descend → weld → retract → 완료 (용접 구간만 담은 에피소드는 weld → 완료)
-  2. IK 상태        FollowerStepper 상태가 ok인 비율 (approx·ik_failed·tracking_error 등은 주의)
+  2. 역기구학 상태        FollowerStepper 상태가 ok인 비율 (approx·ik_failed·tracking_error 등은 주의)
   3. 진행도         s가 줄지 않고 1까지 감
   4. 정답 재계산    기록된 정답(e, rotvec, 틈새)이 시나리오로 다시 계산한 값과 같음
   5. 목표 기하      용접 중 전문가 목표 = 실제 이음매 + standoff(+가접) + 위빙, 토치 방향 = 이음매 쪽 + 미는 각,
@@ -17,7 +17,7 @@
   8. 용접 시간      이음매 길이 / 속도와 맞는지
 그래프(matplotlib 있으면): 진행도에 따른 정답·레이저, 각도, 틈새·위빙·속도, 추종 오차 → <npz 이름>.png
 
-주의: T_meas는 URDF FK라서 Isaac 장면의 토치 팁(weld_tip)이 URDF와 다르면 여기서는 안 보인다.
+주의: T_meas는 URDF 정기구학이라서 Isaac 장면의 토치 팁(weld_tip)이 URDF와 다르면 여기서는 안 보인다.
 그건 Isaac 화면에서 토치 끝이 빨간 선(실제 이음매)을 따라가는지로 확인한다.
 """
 from __future__ import annotations
@@ -61,16 +61,16 @@ def check(rows: dict, scn: dict, track_tol_mm: float = 2.0) -> list[tuple[str, s
     elif seq[:4] == PHASES[:4] and finished:
         out.append(('단계 순서', OK, ' → '.join(seq[:4]) + ' → 완료'))
     elif seq == PHASES[:len(seq)]:
-        out.append(('단계 순서', FAIL, f'{seq[-1]}에서 끝남 (중단 또는 IK 실패)'))
+        out.append(('단계 순서', FAIL, f'{seq[-1]}에서 끝남 (중단 또는 역기구학 실패)'))
     else:
         out.append(('단계 순서', FAIL, ' → '.join(seq)))
 
-    # 2. IK 상태
+    # 2. 역기구학 상태
     status = rows['status'].astype(str)
     names, counts = np.unique(status, return_counts=True)
     frac_ok = float(np.mean(status == 'ok'))
     detail = ', '.join(f'{a} {c}' for a, c in zip(names, counts))
-    out.append(('IK 상태', OK if frac_ok == 1.0 else WARN if frac_ok > 0.95 else FAIL,
+    out.append(('역기구학 상태', OK if frac_ok == 1.0 else WARN if frac_ok > 0.95 else FAIL,
                 f'ok {frac_ok * 100:.1f}% ({detail})'))
 
     # 3. 진행도
@@ -174,7 +174,7 @@ def check(rows: dict, scn: dict, track_tol_mm: float = 2.0) -> list[tuple[str, s
 
 
 def tracking_error(rows: dict) -> tuple[np.ndarray, np.ndarray]:
-    """주기별 토치 팁 위치 오차 [mm], 방향 오차 [deg] (실측 FK vs 목표)."""
+    """주기별 토치 팁 위치 오차 [mm], 방향 오차 [deg] (실측 정기구학 vs 목표)."""
     Tt, Tm = rows['T_target'], rows['T_meas']
     pos = np.linalg.norm(Tm[:, :3, 3] - Tt[:, :3, 3], axis=1) / MM
     ang = np.array([np.linalg.norm(R_to_rotvec(a[:3, :3].T @ b[:3, :3])) for a, b in zip(Tt, Tm)]) / DEG

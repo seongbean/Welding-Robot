@@ -1,4 +1,4 @@
-"""정책 구동기(Isaac 정책 실행기의 토치 목표·오차 계산)를 Isaac 없이: 완벽 추종이면 운동학 닫힌 루프와 같아야 한다."""
+"""모델 구동기(Isaac 모델 실행기의 토치 목표·오차 계산)를 Isaac 없이: 완벽 추종이면 운동학 닫힌 루프와 같아야 한다."""
 import copy
 
 import numpy as np
@@ -28,7 +28,7 @@ def scenarios(families=('fillet_t', 'pipe_girth'), length=0.06):
 
 
 def drive(policy, scn, seed=5, dt=0.01, lag=1, max_steps=40000):
-    """완벽 추종(lag=0: 실측 = 이번 목표) 또는 lag 주기 늦은 추종으로 정책 구동기를 돌린 기록."""
+    """완벽 추종(lag=0: 실측 = 이번 목표) 또는 lag 주기 늦은 추종으로 모델 구동기를 돌린 기록."""
     model = PartErrorModel(scn)
     expert = ScriptedExpert(model, np.eye(4), weld_only=True)
     d = PolicyDriver(policy, model, expert, sensor_seed=seed)

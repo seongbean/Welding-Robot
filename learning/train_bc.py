@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""기준 보정 정책 학습: 작은 MLP 또는 GRU 행동 복제 (정답 = 시뮬 규칙 전문가).
+"""경로 오차 보정 모델 학습: 작은 MLP 행동 복제 (GRU는 비교용 옵션) (정답 = 시뮬레이션 규칙 전문가).
 
 사용법 (저장소 루트에서, pip install torch)
   python -m learning.train_bc datasets/t_small --model mlp --out runs/mlp            # 기본 입력 section,profile,progress,mode
@@ -8,7 +8,7 @@
 
 - 입력 묶음(--obs): section(단면 거리 버퍼 좌우·높이·틈새 + 유효 36), profile(같은 버퍼의 작업각·진행각 18),
   torch(토치 자세 어긋남 4), progress(s), mode(직선/위빙 2).
-  torch는 전문가가 직전에 보낸 보정을 거의 그대로 담고 있어서, 정책이 센서 대신 자기 직전 출력을 따라 하는
+  torch는 전문가가 직전에 보낸 보정을 거의 그대로 담고 있어서, 모델이 센서 대신 자기 직전 출력을 따라 하는
   지름길을 배운다(첫 한 바퀴에서 닫힌 루프 높이 오차가 나빠짐). 그래서 기본 입력에서 뺐다.
 - 손실: 행동 7개를 학습 세트 평균·표준편차로 정규화한 MSE.
 - MLP: 프레임 하나 → 행동. GRU: 길이 --seq (기본 20 = 2초) 구간을 펼쳐 학습하고, 실행 때는 은닉 상태를 이어 간다.
@@ -90,7 +90,7 @@ def build(cfg: dict) -> nn.Module:
 
 
 class Policy:
-    """저장한 정책을 불러와 한 프레임씩 실행 (평가 롤아웃, 나중에 Isaac 실행에서 사용)."""
+    """저장한 모델을 불러와 한 프레임씩 실행 (평가 롤아웃, 나중에 Isaac 실행에서 사용)."""
 
     def __init__(self, path: str, device: str = 'cpu'):
         ck = torch.load(path, map_location='cpu', weights_only=False)
@@ -100,7 +100,7 @@ class Policy:
         self.net.load_state_dict(ck['state'])
         self.net.to(self.device).eval()
         if 'obs_names' not in self.cfg:
-            raise SystemExit(f'{path}: 관측 이름이 없는 이전 형식 정책입니다. 다시 학습하세요.')
+            raise SystemExit(f'{path}: 관측 이름이 없는 이전 형식 모델입니다. 다시 학습하세요.')
         from .features import OBS_NAMES
         self.idx = columns(OBS_NAMES, self.cfg['obs_names'])
         self.mu_o, self.sd_o = np.array(ck['mu_o']), np.array(ck['sd_o'])
@@ -259,7 +259,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('data', nargs='?', help='to_lerobot.py 출력 폴더 (frames.npz). --exp면 기본 <실험>/data')
     ap.add_argument('--out', help='출력 폴더 (--exp면 기본 <실험>/runs/<--run>)')
-    ap.add_argument('--run', help='--exp일 때 정책 이름 (runs 아래 폴더, 예: mlp_all)')
+    ap.add_argument('--run', help='--exp일 때 모델 이름 (runs 아래 폴더, 예: mlp_all)')
     ap.add_argument('--model', choices=('mlp', 'gru'), default='mlp')
     ap.add_argument('--obs', default=','.join(DEFAULT_GROUPS), help=f'입력 묶음 ({", ".join(GROUPS)})')
     ap.add_argument('--epochs', type=int, default=40)

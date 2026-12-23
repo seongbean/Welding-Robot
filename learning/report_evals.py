@@ -30,7 +30,7 @@ def fmt_gain(v: dict, n: str) -> str:
 
 
 def table(paths: list[str], kind: str = 'all') -> str:
-    lines = ['| 정책 | 학습 → 시험 | 시험 수 | 스캔 | 좌우 mm | 높이 mm | 작업각 deg | 진행각 deg | 높이 시작 30 mm | 높이 나머지 | 위빙 차 |',
+    lines = ['| 모델 | 학습 → 시험 | 시험 수 | 스캔 | 좌우 mm | 높이 mm | 작업각 deg | 진행각 deg | 높이 시작 30 mm | 높이 나머지 | 위빙 차 |',
              '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
     base = None
     for p in paths:

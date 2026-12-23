@@ -1,7 +1,7 @@
-"""규칙 단계 상태기계 (numpy도 필요 없음): 시작 트리거 이후 용접 한 사이클의 단계 전이를 정한다.
+"""용접 단계 전이 모듈 (numpy도 필요 없음): 시작 트리거 이후 용접 한 사이클의 단계 전이를 정한다.
 
-설계는 docs/architecture.md "단계 결정: 트리거 이후 전이는 자동"을 따른다. 이 모듈은 단계와 아크 명령만 정하고,
-토치를 어디로 보낼지(경로 계획)와 신호를 어떻게 재는지는 weld_cycle/driver.py가 맡는다. 실기에서는 같은 상태기계에
+설계는 docs/architecture.md "용접 단계 전이 모듈"을 따른다. 이 모듈은 단계와 아크 명령만 정하고,
+토치를 어디로 보낼지(경로 계획)와 신호를 어떻게 재는지는 weld_cycle/driver.py가 맡는다. 실기에서는 같은 용접 단계 전이 모듈에
 실제 장치 신호(트리거 버튼, 용접기 전류 감지, 안전 PLC)를 넣으면 된다.
 
 단계: idle(대기) → approach(접근: 시작점 위, 시작 구간 스캔, 내려가기) → arc_on(점화) → weld(용접)
@@ -16,8 +16,8 @@
 - retract → idle: 대기 위치 도달(at_park). 사이클 결과가 정해진다
 안전 쪽 전이:
 - weld에서 추종 오차 > track_err_mm 가 track_err_s 동안, 단면 분실이 seam_lost_s 동안(단면이 보여야 하는 구간만),
-  아크 끊김이 arc_lost_s 동안, 또는 IK 실패 → 아크 끄고 paused
-- approach·arc_on·retract에서 IK 실패나 시간 초과 → paused (arc_on은 아크 끔)
+  아크 끊김이 arc_lost_s 동안, 또는 역기구학 실패 → 아크 끄고 paused
+- approach·arc_on·retract에서 역기구학 실패나 시간 초과 → paused (arc_on은 아크 끔)
 - 작업 중지(stop): weld·arc_on·approach는 paused, paused에서 한 번 더 누르면 retract (결과 aborted)
 - paused에서 시작 트리거를 다시 누르면 이어서 함: 멈춘 단계가 approach·arc_on·weld면 approach(멈춘 진행도로),
   retract면 retract. 아크가 꺼진 것이 확인돼야 재개한다
@@ -67,7 +67,7 @@ class CycleConfig:
         names = {f.name for f in dataclasses.fields(cls)}
         bad = sorted(set(vals) - names) + sorted(set(override) - names)
         if bad:
-            raise KeyError(f'알 수 없는 상태기계 설정: {", ".join(bad)}')
+            raise KeyError(f'알 수 없는 용접 단계 전이 모듈 설정: {", ".join(bad)}')
         vals.update(override)
         return cls(**{k: float(v) for k, v in vals.items()})
 

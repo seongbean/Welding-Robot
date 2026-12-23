@@ -1,4 +1,4 @@
-"""--full-cycle 통신 시험: 가짜 receiver와 시험용 팔로 규칙 상태기계 전체 사이클을 돌린다 (expert_to_sim, shared_to_sim)."""
+"""--full-cycle 통신 시험: 가짜 receiver와 시험용 팔로 용접 단계 전이 모듈 전체 사이클을 돌린다 (expert_to_sim, shared_to_sim)."""
 import copy
 import os
 import sys
@@ -68,7 +68,7 @@ def test_expert_full_cycle(tmp_path, link_setup, inject, expect, paused):
     if expect == 'done':
         mid = ['paused', 'approach', 'arc_on', 'weld'] if paused else []
         assert seq == ['approach', 'arc_on', 'weld', *mid, 'crater', 'retract', 'idle']
-        # 끝은 홈 자세 근처, 홈 ↔ 대기 위치는 관절 이동 (IK 없이 관절 목표)
+        # 끝은 홈 자세 근처, 홈 ↔ 대기 위치는 관절 이동 (역기구학 없이 관절 목표)
         assert np.abs(rows['q_meas'][-1] - HOME).max() < 0.05
         stage = rows['cycle_stage'].astype(str)
         status = rows['status'].astype(str)

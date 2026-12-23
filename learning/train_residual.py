@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """잔차 모델 학습: 공유 제어 기록(합성 개입 또는 실제 리더) → MLP / 묶음 MLP / ACT / Diffusion 잔차.
 
-docs/residual-imitation.md "구현 순서" 3. 기본 정책(base-v1)은 고정이고, 잔차는 그 위에 사람이 더한 보정
+docs/residual-imitation.md "구현 순서" 3. 경로 오차 보정 모델(base-v1)은 고정이고, 잔차는 그 위에 사람이 더한 보정
 (정답 = 기록의 shared_c, residual_frames)을 배운다. 네 모델을 같은 입력·정답·표본 추출로 학습한다.
 
 사용법 (저장소 루트에서, torch 필요)
@@ -12,9 +12,9 @@ docs/residual-imitation.md "구현 순서" 3. 기본 정책(base-v1)은 고정�
 
 - 기록 폴더: learning.shared_kinematic 또는 sim_bridge/shared_to_sim.py의 *.npz (.failed.npz는 뺌). 여러 개 가능.
   처음 읽을 때 기록마다 residual_frames를 계산해 <폴더>/frames/residual_frames.npz에 저장하고 다음부터는 그것을 쓴다.
-- 입력: 기본 정책과 같은 관측 57개(section, profile, progress, mode) + base_c 4개, 학습 세트로 정규화 (표준편차 0.01 미만인
+- 입력: 경로 오차 보정 모델과 같은 관측 57개(section, profile, progress, mode) + base_c 4개, 학습 세트로 정규화 (표준편차 0.01 미만인
   입력은 나누지 않고, 정규화한 값은 ±10으로 자름. 토치 근처 유효 표시처럼 학습에서 늘 1이던 값이 시험에서 0이 되면 튀지 않게).
-  Diffusion은 직전 주기까지 2프레임. 토치 자세·사람 보정·직전 잔차는 넣지 않는다.
+  Diffusion은 직전 주기까지 2프레임. 토치 자세·공유 제어 보정·직전 잔차는 넣지 않는다.
 - 정답: 앞으로 H 주기 묶음 (chunk_labels), 축별 한도(±5 mm, ±10°)로 나눠 [-1, 1]. 클러치 직전 2초(keep 거짓)는 뺀다.
   게이트 정답 = 그 주기 정답이 0이 아님.
 - 표본: 보정이 걸린 프레임과 아닌 프레임을 반반 뽑는다 (Sirius). 한쪽뿐이면 고르게.

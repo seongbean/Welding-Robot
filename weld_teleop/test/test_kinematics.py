@@ -1,4 +1,4 @@
-"""kinematics.ChainKinematics: so102.urdf(리더, 팔 6관절)로 FK/IK 검증."""
+"""kinematics.ChainKinematics: so102.urdf(리더, 팔 6관절)로 정기구학/역기구학 검증."""
 import numpy as np
 import pinocchio as pin
 import pytest
@@ -24,7 +24,7 @@ def test_chain_locks_gripper(kin):
 
 
 def test_config_order_is_respected():
-    # config 순서가 URDF 순서와 달라도 같은 FK가 나와야 한다
+    # config 순서가 URDF 순서와 달라도 같은 정기구학이 나와야 한다
     q = np.array([0.3, -0.4, 0.5, -0.2, 0.6, 0.1])
     a = ChainKinematics(SO102_URDF, ARM, EE).fk(q)
     perm = [5, 0, 3, 1, 4, 2]
@@ -51,13 +51,13 @@ def test_unknown_joint_or_frame_raises():
 
 @pytest.mark.parametrize('seed', range(5))
 def test_ik_recovers_reachable_pose(kin, seed):
-    # 리밋 안의 임의 자세 → FK → 근처 seed에서 IK → 같은 포즈에 도달
+    # 리밋 안의 임의 자세 → 정기구학 → 근처 seed에서 역기구학 → 같은 포즈에 도달
     rng = np.random.default_rng(seed)
     q_true = rng.uniform(0.6 * kin.lower, 0.6 * kin.upper)
     target = kin.fk(q_true)
     q_seed = q_true + rng.normal(0.0, 0.05, kin.nq)
     q, ok, err = kin.ik(target, q_seed, iters=200)
-    assert ok, f'IK 미수렴 err={err}'
+    assert ok, f'역기구학 미수렴 err={err}'
     assert np.all(q >= kin.lower - 1e-9) and np.all(q <= kin.upper + 1e-9)
     assert kin.fk(q).isApprox(target, 1e-3)
 
@@ -76,7 +76,7 @@ def test_xyzquat_roundtrip():
 
 
 def test_matches_independent_numpy_fk():
-    # tools/so102_urdf_check.py의 numpy FK(URDF 직접 파싱)와 pinocchio FK가 같은 TCP 위치를 내야 한다
+    # tools/so102_urdf_check.py의 numpy 정기구학(URDF 직접 파싱)과 pinocchio 정기구학이 같은 TCP 위치를 내야 한다
     import so102_urdf_check as chk
     u = chk.Urdf(SO102_URDF)
     k = ChainKinematics(SO102_URDF, ARM, EE)

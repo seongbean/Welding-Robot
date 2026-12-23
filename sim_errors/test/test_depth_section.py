@@ -259,7 +259,7 @@ def test_compare_synthetic_end_to_end(tmp_path):
 
 
 def test_stale_render_pose_detected():
-    """Isaac camera_params가 첫 자세에 멈춰 있으면(관절은 움직임) 알아챈다 → compare가 관절 FK 자세를 쓴다."""
+    """Isaac camera_params가 첫 자세에 멈춰 있으면(관절은 움직임) 알아챈다 → compare가 관절 정기구학 자세를 쓴다."""
     from sim_errors.compare_depth import stale_render_pose
     T = np.repeat(np.eye(4)[None], 3, axis=0)
     q = np.zeros((3, 6))

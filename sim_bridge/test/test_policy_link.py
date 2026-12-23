@@ -1,4 +1,4 @@
-"""policy_to_sim 통신 시험: 가짜 receiver(UDP)와 시험용 6축 팔로 규칙 기준선 정책이 에피소드를 몰고 요약을 낸다."""
+"""policy_to_sim 통신 시험: 가짜 receiver(UDP)와 시험용 6축 팔로 규칙 기준선 모델이 에피소드를 몰고 요약을 낸다."""
 import copy
 import json
 import os
@@ -51,7 +51,7 @@ def test_policy_runner_with_fake_receiver(tmp_path):
     g = res['groups']['all']
     assert g['isaac']['done'] == 1.0
     assert g['track_p95_mm'] < 2.0
-    for n in ('lateral', 'height'):     # 시험 팔도 정책을 따라가 보정 0보다 낫다
+    for n in ('lateral', 'height'):     # 시험 팔도 모델을 따라가 보정 0보다 낫다
         assert g['isaac'][n] < g['isaac'][n + '_base']
         assert abs(g['isaac'][n] - g['isaac_cmd'][n]) < 0.5
     d = np.load(out / (names[0] + '.npz'))
@@ -79,7 +79,7 @@ def test_select_reads_episode_npz_and_filters(tmp_path):
 
 
 class FakeWristReceiver(FakeReceiver):
-    """가짜 receiver + 손목 depth (--wrist-live 흉내): 용접 중 period_steps마다 시험 팔 FK 자세에서 numpy 광선 추적으로
+    """가짜 receiver + 손목 depth (--wrist-live 흉내): 용접 중 period_steps마다 시험 팔 정기구학 자세에서 numpy 광선 추적으로
     손목 depth를 찍어 실시간 파일로 쓰고 답장에 알린다. 카메라 장착은 receiver와 같게 (첫 용접 목표의 툴 자세와 추정 경로 접선)."""
 
     def __init__(self, listen, reply, folder, kin, period_steps=6):
@@ -122,7 +122,7 @@ class FakeWristReceiver(FakeReceiver):
 
 
 def test_policy_runner_render_sensor(tmp_path):
-    """--sensor render: 가짜 receiver의 손목 depth 파일로 단면을 재서 정책이 몰고, 기록 meta에 센서 요약이 남는다."""
+    """--sensor render: 가짜 receiver의 손목 depth 파일로 단면을 재서 모델이 몰고, 기록 meta에 센서 요약이 남는다."""
     from expert_to_sim import build_stepper
     with open(DEFAULT_CFG, encoding='utf-8') as f:
         cfg = yaml.safe_load(f)
@@ -157,5 +157,5 @@ def test_policy_runner_render_sensor(tmp_path):
         res = json.load(f)
     g = res['groups']['all']
     assert g['isaac']['done'] == 1.0 and g['sensor_ok_rate'] > 0.8
-    for n in ('lateral', 'height'):     # 렌더 단면으로도 정책이 이음매를 따라가 보정 0보다 낫다
+    for n in ('lateral', 'height'):     # 렌더 단면으로도 모델이 이음매를 따라가 보정 0보다 낫다
         assert g['isaac'][n] < g['isaac'][n + '_base']

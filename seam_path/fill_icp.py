@@ -10,7 +10,7 @@ make_scenarios는 ICP 잔차 `scn['icp']`를 config `icp_xyz_mm`·`icp_rot_deg`�
     python -m seam_path.fill_icp --exp <ID> --jobs 4               # <실험>/batch/*.json 제자리 수정, 보고서 <실험>/icp/fill_report.md
     python -m seam_path.fill_icp --scenarios <폴더> --out <새 폴더>   # 다른 폴더로 복사하며 채움
     python -m seam_path.fill_icp --exp <ID> --keep-sampled          # 채우기 전 시험 시나리오를 <실험>/batch_sampled/에 남김 (비교 평가용)
-    python -m seam_path.fill_icp --exp <ID> --split test --out <실험>/batch_test --keep-sampled   # 시험 묶음만 (기본 정책 평가)
+    python -m seam_path.fill_icp --exp <ID> --split test --out <실험>/batch_test --keep-sampled   # 시험 묶음만 (경로 오차 보정 모델 평가)
     python sim_bridge/run_batch.py --exp <ID> --kinematic --jobs 4   # 그다음은 그대로
 
 - 기본은 혼합·가혹(mixed, hard) 시나리오만 채운다. 깨끗함(clean)과 단독(single)은 오차를 하나씩 떼어 보는 묶음이라 그대로 둔다
@@ -18,7 +18,7 @@ make_scenarios는 ICP 잔차 `scn['icp']`를 config `icp_xyz_mm`·`icp_rot_deg`�
 - 이미 채운 시나리오(icp_fill 있음)는 건너뛴다 (--overwrite면 다시, 처음 뽑은 값에서).
 - 시나리오마다 노이즈 난수는 (--seed, 파일 이름)으로 정해져 같은 명령이면 같은 결과가 나온다.
 - 잔차는 모재 좌표계 값이라, run_batch의 자동 배치(T_nominal 이동)에도 그대로 맞다 (카메라도 명목 배치 기준이라 같이 움직임).
-- 잔차는 시뮬 모재 메시 + 가정한 카메라 노이즈에서 나온 값이다. 실제 범위는 실제 카메라로 시편을 찍어야 안다.
+- 잔차는 시뮬레이션 모재 메시 + 가정한 카메라 노이즈에서 나온 값이다. 실제 범위는 실제 카메라로 시편을 찍어야 안다.
 """
 from __future__ import annotations
 
@@ -224,7 +224,7 @@ def main(argv=None) -> None:
     ap.add_argument('--overwrite', action='store_true', help='이미 채운 시나리오도 다시 (처음 뽑은 값 기준)')
     ap.add_argument('--save-captures', action='store_true', help='합성 캡처를 captures/<군>/에 저장 (seam_path.compare로 다시 볼 때)')
     ap.add_argument('--split', help='이 나눔(train,val,test, 쉼표로)의 시나리오만 다룬다. --out과 쓰면 그 나눔만 복사 '
-                                    '(기본 정책 평가에 시험 묶음만 만들 때)')
+                                    '(경로 오차 보정 모델 평가에 시험 묶음만 만들 때)')
     ap.add_argument('--keep-sampled', nargs='?', const='', metavar='폴더',
                     help='채우기 전 시험(test) 나눔 시나리오를 이 폴더에 복사 (뽑은 잔차 대 채운 잔차 평가 비교용). '
                          '폴더를 안 주면 --exp의 batch_sampled/')

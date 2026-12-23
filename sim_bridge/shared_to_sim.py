@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""공유 제어 → Isaac Sim opti3: 고정한 기본 정책이 용접하고, 사람이 SO-102 리더로 보정을 더하며 개입 에피소드를 기록한다.
+"""공유 제어 → Isaac Sim opti3: 고정한 경로 오차 보정 모델이 용접하고, 사람이 SO-102 리더로 보정을 더하며 개입 에피소드를 기록한다.
 
-policy_to_sim.py(정책 실행기)와 같은 시나리오·배치·lockstep을 쓰고, 토치 목표만 learning/shared_control.py의
-SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 + 사람 보정 (이음매 좌표계).
-기본 정책은 개입 데이터로 다시 학습하지 않는다. 잔차 모델의 정답은 기록의 shared_c(잔차 + 사람 보정, 유지 오프셋 포함, 합계 한도 안)다.
+policy_to_sim.py(모델 실행기)와 같은 시나리오·배치·lockstep을 쓰고, 토치 목표만 learning/shared_control.py의
+SharedDriver로 낸다: 로봇 보정 = 경로 오차 보정 모델 + (선택) 잔차 모델 + 공유 제어 보정 (이음매 좌표계).
+경로 오차 보정 모델은 개입 데이터로 다시 학습하지 않는다. 잔차 모델의 정답은 기록의 shared_c(잔차 + 공유 제어 보정, 유지 오프셋 포함, 합계 한도 안)다.
 
 사용법 (저장소 루트에서, conda activate weld. torch·pinocchio·scservo_sdk 필요)
   터미널 1: C:\\isaacsim\\python.bat sim_bridge\\isaac_opti3_receiver.py --lockstep
@@ -27,23 +27,23 @@ SharedDriver로 낸다: 로봇 보정 = 기본 정책 + (선택) 잔차 모델 +
   진행 방향 이동은 버린다. --gain으로 축별 권한(0~1), --limit으로 한도, 속도·위빙은 모델이 맡는다.
 - 출력 (--out, 기본: --exp면 <실험>/runs/<--run>/shared, 아니면 outputs/scratch/shared/<--run>):
   <시나리오>__<시각>.npz (끝나지 않거나 멈추면 .failed.npz). 필드는 learning/shared_control.py RECORD_FIELDS.
-  meta에 정책 경로·sha256·고정 이름(learning/base_policies.json), 잔차 모델, 사람 보정 설정을 남긴다.
+  meta에 모델 경로·sha256·고정 이름(learning/base_policies.json), 잔차 모델, 공유 제어 보정 설정을 남긴다.
   끝나면 policy_to_sim과 같은 오차 요약(eval_isaac.json)과 개입 요약(interventions.json)을 낸다.
-- --residual residual.pt: 학습한 잔차 모델(learning/train_residual.py)을 기본 정책 위에 켠다 (실행기
+- --residual residual.pt: 학습한 잔차 모델(learning/train_residual.py)을 경로 오차 보정 모델 위에 켠다 (실행기
   learning/residual_policy.py, 게이트·퍼짐 축소 포함, --no-gate·--no-spread로 끔). meta에 잔차 설정·sha256·추론 시간.
-- --full-cycle: 규칙 상태기계로 전체 사이클을 돈다 (weld_cycle/). 로봇은 홈 자세에서 시작하고, s = 시작 트리거(접근 →
+- --full-cycle: 용접 단계 전이 모듈로 전체 사이클을 돈다 (weld_cycle/). 로봇은 홈 자세에서 시작하고, s = 시작 트리거(접근 →
   점화 → 용접 → 크레이터 → 후퇴 → 홈), q = 작업 중지(아크 끄고 일시정지, 일시정지에서 s = 재개, q = 후퇴),
   x = 비상정지(하드 인터록, 에피소드 끝), 시작 전 대기에서 n = 건너뜀, q = 끝내기. 대기 시간은 사이클 시간 한도에
   넣지 않는다. 클러치·r은 용접 단계에서 그대로. 기본 출력은 <실험>/runs/<--run>/shared_cycle
-  (사이클 기록은 시연·상태기계 확인용, 요약은 용접 단계 행만 본다). --inject로 고장을 넣는다 (weld_cycle/faults.py).
+  (사이클 기록은 시연·용접 단계 전이 모듈 확인용, 요약은 용접 단계 행만 본다). --inject로 고장을 넣는다 (weld_cycle/faults.py).
 - --sensor render: 단면 관측을 Isaac 렌더 손목 depth로 만든다 (policy_to_sim.py와 같음, receiver --wrist-live 필요).
 - --operator standard | eager | lazy | random | mix:a,b | none: 사람 대신 가상 작업자(learning/virtual_operator.py)가
-  개입한다 (none = 개입 없음, 기본 정책 + 잔차만). 리더·키보드 시작 트리거 없이 바로 시작하고, 묶음 실행이 멈추면 같은
+  개입한다 (none = 개입 없음, 경로 오차 보정 모델 + 잔차만). 리더·키보드 시작 트리거 없이 바로 시작하고, 묶음 실행이 멈추면 같은
   명령으로 이어진다 (끝난 시나리오는 건너뜀, --overwrite). 작업자 난수는 learning/shared_kinematic.py와 같은 규칙
   (시나리오 이름 + --seed)이라 같은 시나리오의 운동학 실행과 같은 작업자다. 기본 출력은 <실험>/runs/<--run>/shared_<성격>.
   키보드는 읽지 않는다 (멈춤은 Ctrl+C, 같은 명령으로 이어 돎). Isaac 잔차 폐루프 검증용 (docs/final-validation.md 5단계).
   --full-cycle과 같이 쓰면 통합 실행이 된다: 시작 트리거는 자동, 일시정지 뒤 --resume-after초(기본 1)에 자동 재개,
-  가상 작업자는 용접 단계에서만 개입한다. 상태기계 입력도 자동뿐이다 (여러 줄을 붙여 넣으면 남은 글자가 키로 들어가 q·x가
+  가상 작업자는 용접 단계에서만 개입한다. 용접 단계 전이 모듈 입력도 자동뿐이다 (여러 줄을 붙여 넣으면 남은 글자가 키로 들어가 q·x가
   눌리던 문제를 피함). 기본 출력은 shared_cycle_<성격>.
 - --cam-bias 좌우,높이,작업각,진행각 [mm, mm, deg, deg]: 손목 카메라 외부 보정 오차를 모든 시나리오에 같게 넣는다
   (shared_kinematic.py와 같음, 계산 단면과 렌더 단면 모두). --pick N: 시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic과 같은 순서).
@@ -143,7 +143,7 @@ class NoKeys:
 
 
 class Leader:
-    """리더 읽기 스레드: 관절 → FK 포즈(4x4)와 그리퍼 값. 최근 stale초 안에 읽은 값만 돌려준다."""
+    """리더 읽기 스레드: 관절 → 정기구학 포즈(4x4)와 그리퍼 값. 최근 stale초 안에 읽은 값만 돌려준다."""
 
     def __init__(self, driver, kin, rate: float = 100.0, stale: float = 0.2):
         self.driver, self.kin = driver, kin
@@ -243,8 +243,8 @@ def summarize_interventions(out: str) -> dict:
 
 
 def idle_skip(cyc: dict, keys, state: dict) -> bool:
-    """--full-cycle 사람 세션: 시작 전 대기(idle)에서 n = 이 시나리오 건너뜀, q = 남은 시나리오도 끝냄 (결과 stopped).
-    사이클이 시작된 뒤의 q는 상태기계의 작업 중지라 여기서 읽지 않는다."""
+    """--full-cycle 작업자 시험: 시작 전 대기(idle)에서 n = 이 시나리오 건너뜀, q = 남은 시나리오도 끝냄 (결과 stopped).
+    사이클이 시작된 뒤의 q는 용접 단계 전이 모듈의 작업 중지라 여기서 읽지 않는다."""
     drv = cyc.get('drv')
     if drv is None or drv.sm.phase != 'idle' or drv.sm.cycles:
         return False
@@ -286,15 +286,15 @@ def main(argv=None):
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--policy', required=True, help="기본 정책 policy.pt 경로 (또는 규칙 기준선 'rule')")
-    ap.add_argument('--base-tag', help='고정 기본 정책 이름 (예: base-v1). 주면 sha256이 learning/base_policies.json과 '
+    ap.add_argument('--policy', required=True, help="경로 오차 보정 모델 policy.pt 경로 (또는 규칙 기준선 'rule')")
+    ap.add_argument('--base-tag', help='고정한 경로 오차 보정 모델 이름 (예: base-v1). 주면 sha256이 learning/base_policies.json과 '
                                        '같아야 시작한다')
     ap.add_argument('--scenarios', help='시나리오 *.json 또는 에피소드 *.npz 폴더')
     ap.add_argument('--split', default='test')
     ap.add_argument('--only')
     ap.add_argument('--per-family', type=int)
     ap.add_argument('--limit', type=int)
-    ap.add_argument('--run', help='결과 폴더 이름 (기본: --base-tag 또는 정책 폴더 이름)')
+    ap.add_argument('--run', help='결과 폴더 이름 (기본: --base-tag 또는 모델 폴더 이름)')
     ap.add_argument('--out', help='출력 폴더 (기본: --exp면 <실험>/runs/<run>/shared, 아니면 outputs/scratch/shared/<run>)')
     ap.add_argument('--port', help='리더 시리얼 포트 (예: COM3)')
     ap.add_argument('--mock', action='store_true', help='리더 없이 사인파 입력')
@@ -329,8 +329,8 @@ def main(argv=None):
     ap.add_argument('--residual-off', type=float, default=0.0,
                     help='오프셋 초기화 뒤 잔차도 끄는 시간 [s] (기본 0 = 초기화는 사람 몫만, 3 = 예전 규칙)')
     ap.add_argument('--residual-device', default='auto', help='잔차 모델을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
-    ap.add_argument('--policy-device', default='auto', help='기본 정책을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
-    ap.add_argument('--full-cycle', action='store_true', help='규칙 상태기계로 전체 사이클 (weld_cycle)')
+    ap.add_argument('--policy-device', default='auto', help='경로 오차 보정 모델을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
+    ap.add_argument('--full-cycle', action='store_true', help='용접 단계 전이 모듈로 전체 사이클 (weld_cycle)')
     ap.add_argument('--inject', action='append', default=[], help='--full-cycle 고장 주입, 예: seam_lost@0.5:1.0')
     ap.add_argument('--operator', help='사람 대신 가상 작업자: standard | eager | lazy | random | mix:a,b | none '
                                        '(리더·시작 키 없이 묶음 실행, learning/virtual_operator.py)')
@@ -367,9 +367,9 @@ def main(argv=None):
     try:
         tag, digest = identify(args.policy, args.base_tag)
     except ValueError as e:
-        sys.exit(f'기본 정책 확인 실패: {e}')
+        sys.exit(f'경로 오차 보정 모델 확인 실패: {e}')
     if not tag and os.path.isfile(args.policy):
-        print(f'주의: {args.policy}는 고정 기본 정책 목록에 없음 (sha256 {digest[:12]}…). 기록에는 해시를 남긴다.')
+        print(f'주의: {args.policy}는 고정한 경로 오차 보정 모델 목록에 없음 (sha256 {digest[:12]}…). 기록에는 해시를 남긴다.')
     run = args.run or tag or os.path.basename(os.path.dirname(os.path.abspath(args.policy))) or 'policy'
     op_tag = args.operator.replace(':', '-').replace(',', '-') if virtual else ''
     sub = ('shared_cycle' + (f'_{op_tag}' if virtual else '') if args.full_cycle else
@@ -412,7 +412,7 @@ def main(argv=None):
         from learning.residual_policy import ResidualPolicy
         residual = ResidualPolicy(args.residual, gate=not args.no_gate, spread=not args.no_spread,
                                   device=args.residual_device)
-    print(f'정책 장치: {getattr(policy, "device", "규칙 (torch 없음)")}'
+    print(f'모델 장치: {getattr(policy, "device", "규칙 (torch 없음)")}'
           + (f', 잔차 장치: {residual.device}' if residual else ''))
     stepper = build_stepper(args.follower_config, args.follower_urdf)
     link = SimLink(args.listen, args.send, stepper.kin.nq)
@@ -539,7 +539,7 @@ def main(argv=None):
                          **extra)
                 st = intervention_stats(rec.arrays())
                 print(f'  기록 {path}: 클러치 {st["n_clutch"]}회 (시간 {st["clutch_frac"] * 100:.0f}%), '
-                      f'초기화 {st["n_reset"]}회, 사람 보정 구간 {st["human_frac"] * 100:.0f}%')
+                      f'초기화 {st["n_reset"]}회, 공유 제어 보정 구간 {st["human_frac"] * 100:.0f}%')
             if quit_all:
                 break
     except KeyboardInterrupt:

@@ -1,7 +1,7 @@
-"""팔로워(opti3): TCP 목표 포즈 → IK → 관절 명령
+"""팔로워(opti3): TCP 목표 포즈 → 역기구학 → 관절 명령
 
-- /follower/joint_states(파라미터로 토픽 지정) 수신 → FK → /follower/ee_pose 발행
-- /follower/ee_target 수신 → DLS IK → 관절 명령
+- /follower/joint_states(파라미터로 토픽 지정) 수신 → 정기구학 → /follower/ee_pose 발행
+- /follower/ee_target 수신 → DLS 역기구학 → 관절 명령
 - dry_run=true(기본): 실제 명령 대신 /follower/ik_preview(JointState)만 발행 → RViz 확인용
 - 추종 오차·입력 끊김 시 명령 정지: follower_control.FollowerStepper 참고
 
@@ -37,7 +37,7 @@ class FollowerIkNode(Node):
         self.declare_parameter('rate_hz', 100.0)
         self.declare_parameter('max_joint_step', 0.01)         # rad / cycle
         self.declare_parameter('ik_tolerance', 1e-3)            # log6 error norm
-        self.declare_parameter('ik_accept_error', 1e-3)         # 이하면 IK 근사 해로도 명령 (status approx)
+        self.declare_parameter('ik_accept_error', 1e-3)         # 이하면 역기구학 근사 해로도 명령 (status approx)
         self.declare_parameter('max_track_error', 0.1)         # rad, 명령-실측 차이 한계
         self.declare_parameter('input_timeout', 0.2)           # s, 목표·관절 상태 끊김 판정
         self.declare_parameter('dry_run', True)

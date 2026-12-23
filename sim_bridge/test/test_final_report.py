@@ -58,7 +58,7 @@ def test_final_report(tmp_path, monkeypatch):
     write_eval(root / 'runs' / 'base-v1-computed-isaac' / 'isaac', [fake_row(n, f, 0.15) for n, f in names], 'computed')
     write_eval(root / 'runs' / 'rule-computed-isaac' / 'isaac', [fake_row(n, f, 0.3) for n, f in names], 'computed')
 
-    # 2. 잔차 폐루프: 규칙 정책으로 세 실행 × 작업자 둘 (잔차 없음 → 판단은 불합격이어야 함)
+    # 2. 잔차 폐루프: 규칙 모델로 세 실행 × 작업자 둘 (잔차 없음 → 판단은 불합격이어야 함)
     with open(DEFAULT_CFG, encoding='utf-8') as f:
         cfg = yaml.safe_load(f)
     scn_dir = tmp_path / 'rbatch'

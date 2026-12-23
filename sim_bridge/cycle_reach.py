@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """전체 사이클 도달 확인 (Isaac 없이): 실제 팔 URDF와 FollowerStepper로 --full-cycle 한 사이클을 관절 단위로 따라가 본다.
 
-expert_to_sim.run_episode(full_cycle=True)와 같은 순서(모재 자동 배치 → 이음매 도달 확인 → 대기 위치 IK(setup_joints)
-→ 홈에서 출발, 관절 이동 구간은 joint_step, 나머지는 IK)로 돌고, 관절 실측은 명령을 그대로 따른다고 둔다 (60 Hz).
-Isaac을 띄우기 전에 홈 ↔ 이음매 접근·후퇴가 IK로 닿는지, 관절 리밋·손목 뒤집힘이 없는지 본다.
+expert_to_sim.run_episode(full_cycle=True)와 같은 순서(모재 자동 배치 → 이음매 도달 확인 → 대기 위치 역기구학(setup_joints)
+→ 홈에서 출발, 관절 이동 구간은 joint_step, 나머지는 역기구학)로 돌고, 관절 실측은 명령을 그대로 따른다고 둔다 (60 Hz).
+Isaac을 띄우기 전에 홈 ↔ 이음매 접근·후퇴가 역기구학으로 닿는지, 관절 리밋·손목 뒤집힘이 없는지 본다.
 
 사용법 (저장소 루트에서, pinocchio 필요)
   python sim_bridge/cycle_reach.py outputs/experiments/20261216-cycle/batch --per-family 1 --split test \\
@@ -11,11 +11,11 @@ Isaac을 띄우기 전에 홈 ↔ 이음매 접근·후퇴가 IK로 닿는지, �
   --ptp-off: 관절 이동 없이 홈에서 직선(데카르트)으로 접근 (예전 동작, 비교용)
 
 출력: --out(기본 --exp면 <실험>/reach/cycle_reach.json, 아니면 outputs/scratch/cycle_reach.json). 시나리오마다 결과,
-일시정지 이유, 이동 구간별 주기 수·IK 실패·근사 해·목표와 실측 토치 거리 최대·관절 한 주기 최대 변화, 관절 리밋 여유,
+일시정지 이유, 이동 구간별 주기 수·역기구학 실패·근사 해·목표와 실측 토치 거리 최대·관절 한 주기 최대 변화, 관절 리밋 여유,
 끝난 관절 자세와 홈의 차이.
 
 Isaac 기록 요약: --isaac <expert_to_sim --full-cycle이 쓴 *_cycle.npz 또는 그 폴더> 를 주면 같은 표(구간별 주기 수,
-IK 실패·근사, 실측-목표 토치 거리 최대)를 실제 Isaac 실측으로 낸다 (URDF 불필요).
+역기구학 실패·근사, 실측-목표 토치 거리 최대)를 실제 Isaac 실측으로 낸다 (URDF 불필요).
 """
 from __future__ import annotations
 

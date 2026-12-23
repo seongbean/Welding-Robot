@@ -3,7 +3,7 @@
 렌더 depth 단면을 계산 단면(part_errors.section_fit)과 비교하려고 Isaac 장면에 두 카메라를 둔다
 (sim_bridge/isaac_opti3_receiver.py --depth-out, 비교는 sim_errors/compare_depth.py). 학습 파이프라인은 바꾸지 않는다.
 
-카메라 모델·장착 위치는 정해지지 않았으므로 아래 값은 모두 가정치다 (docs/design-decisions.md "렌더 depth 카메라 가정값").
+카메라 모델·장착 위치는 정해지지 않았으므로 아래 값은 모두 가정치다 (docs/design-decisions.md "렌더 depth 단면 검증").
 - 손목 카메라 (WRIST): RealSense D405급 (최소 거리 7 cm, 수평 시야 87°, 848×480). 토치에 붙어 같이 움직인다.
   툴 좌표계(토치 팁, z = 토치 방향) 기준으로 토치 축을 따라 110 mm 위, 진행 방향으로 60 mm 앞에 두고
   토치 앞 30 mm(laser_lookahead) 지점을 본다 (거리 약 116 mm). 진행 방향은 에피소드 시작 때 추정 경로 접선을
@@ -42,7 +42,7 @@ WRIST = {
     'forward': 0.060, 'up': 0.110,          # 툴 좌표계: 진행 방향 앞 / 토치 축 위 (팁 기준)
     'look_ahead': 0.030, 'look_below': 0.002,   # 보는 점: 진행 방향 앞 30 mm, 토치 방향으로 2 mm (standoff)
     'roi': 256,                             # 저장할 가운데 영역 (픽셀, 정사각). 0이면 전체
-    'period': 0.5,                          # 용접 중 찍는 주기 [s 시뮬 시각]
+    'period': 0.5,                          # 용접 중 찍는 주기 [s 시뮬레이션 시각]
 }
 FIXED = {
     'name': 'fixed', 'model': 'RealSense D435급 (가정)',

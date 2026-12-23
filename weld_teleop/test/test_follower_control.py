@@ -131,7 +131,7 @@ def test_loopback_skips_measured_checks(kin):
 def test_stops_when_measured_outside_urdf_limits(kin):
     s = make(kin)
     q = Q0.copy()
-    q[4] = kin.upper[4] + 0.3   # 시뮬/실기 관절이 URDF 리밋 밖
+    q[4] = kin.upper[4] + 0.3   # 시뮬레이션/실기 관절이 URDF 리밋 밖
     s.on_measured(q, 0.0)
     s.on_target(target_near(kin), 0.0)
     assert s.step(0.0) is None

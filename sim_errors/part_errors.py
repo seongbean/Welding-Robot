@@ -1,4 +1,4 @@
-"""모재 오차 모델: 용접 전·중·후 오차를 분포에서 뽑고, 실제 경로·추정 경로·정답(보정값)을 계산한다.
+"""모재 오차 모델: 용접 전·용접 중 오차(와 다음 패스로 넘기는 잔류 변형)를 분포에서 뽑고, 실제 경로·추정 경로·정답(보정값)을 계산한다.
 
 numpy만 쓴다. Isaac Sim 파이썬(isaac_opti3_receiver.py)과 conda 환경(expert_to_sim.py) 양쪽에서 import한다.
 
@@ -294,7 +294,7 @@ def cam_bias(scn: dict) -> np.ndarray:
 
     카메라와 토치 사이 고정 변환(외부 보정)이 조금 틀려, 단면 센서가 재는 이음매 위치·각도가 늘 같은 양만큼
     치우친 경우다. 셀·카메라에 붙은 오차라 모든 에피소드에 같게 넣는다. 토치가 이음매를 따라 거의 같은 자세로
-    가므로 이음매 좌표계의 고정 치우침으로 근사한다 (잔차 첫 실험의 "기본 정책이 틀리는 오차",
+    가므로 이음매 좌표계의 고정 치우침으로 근사한다 (잔차 첫 실험의 "경로 오차 보정 모델이 틀리는 오차",
     docs/residual-imitation.md). 틈새 폭은 바뀌지 않는다."""
     b = scn.get('sensors', {}).get('cam_bias')
     return np.zeros(4) if b is None else np.asarray(b, dtype=float)
@@ -531,7 +531,7 @@ class PartErrorModel:
         - 작업각·진행각: 두 평면이 만드는 이음매 좌표계(x = 교선, z = 두 법선의 이등분)를 추정 좌표계에서 본 회전
           (정답 rotvec과 같은 정의, 측정 위치는 토치 앞)
         - 틈새 폭: 정답 + 노이즈(laser_noise)
-        실기에서는 카메라가 토치에 붙어 있으므로 토치 기준으로 맞춘 값에 측정 순간의 토치 자세(FK)를 더해 같은 값을 만든다.
+        실기에서는 카메라가 토치에 붙어 있으므로 토치 기준으로 맞춘 값에 측정 순간의 토치 자세(정기구학)를 더해 같은 값을 만든다.
         전체 측정 실패(laser_dropout, 이음매 끝을 넘음)는 NaN 다섯 개.
         """
         se = self.scn['sensors']
@@ -613,7 +613,7 @@ class PartErrorModel:
     def section_from_planes(self, s_look: float, planes, g: float, tops=None, a2_mean: float = 0.0) -> np.ndarray:
         """맞춘 두 판 평면 [(중심, 법선) 바닥/왼쪽, 웹/오른쪽] + 잰 틈새 g → [좌우, 높이, 틈새, 작업각, 진행각] (가접 제외, 손목 카메라 보정 오차 cam_bias 포함).
 
-        로봇이 아는 값(추정 경로, CAD 치수)만 쓴다. section_fit(시뮬 점)과 렌더 depth 점군(depth_section.py)이 같이 쓴다.
+        로봇이 아는 값(추정 경로, CAD 치수)만 쓴다. section_fit(시뮬레이션 점)과 렌더 depth 점군(depth_section.py)이 같이 쓴다.
         tops: 맞대기 홈 양옆 판 윗면 점 평균 (왼쪽, 오른쪽) - 단차 측정용. a2_mean: 패치 점의 이음매 방향 거리 제곱 평균
         (파이프 곡률 보정)."""
         (cb, nb_f), (cw, nw_f) = planes

@@ -1,6 +1,6 @@
 """잔차 모델 실행기: 학습한 residual.pt를 SharedDriver(residual=...)에 넣는 형태로 감싼다.
 
-docs/residual-imitation.md "구현 순서" 4와 "안전 제한" 1~3의 구현이다. 정책 주기(10 Hz)마다 한 번 불린다.
+docs/residual-imitation.md "구현 순서" 4와 "보정 한도" 1~3의 구현이다. 모델 주기(10 Hz)마다 한 번 불린다.
 - 묶음 이어 붙이기:
   - mlp: 매 주기 1스텝.
   - chunk_mlp, act: 매 주기 새 묶음(H스텝)을 만들고, 같은 주기를 가리키는 이전 묶음들의 값을 가중 평균
@@ -11,7 +11,7 @@ docs/residual-imitation.md "구현 순서" 4와 "안전 제한" 1~3의 구현이
 - 게이트: 확률이 gate_on(0.6)을 넘으면 켜고 gate_off(0.4) 아래면 끈다. 켜고 끌 때 ramp_s(1초) 램프.
 - 퍼짐 축소 (diffusion): 축별 퍼짐이 spread_lo 이하면 그대로, spread_hi 이상이면 0, 사이는 선형으로 줄인다.
 - reset(): 묶음 버퍼, 직전 관측, 게이트 상태를 비운다 (SharedDriver가 잔차 사건마다 부름).
-합계 한도·변화율·초기화 뒤 끄기(안전 제한 4~6)는 SharedDriver가 맡는다.
+합계 한도·변화율·초기화 뒤 끄기(보정 한도 4~6)는 SharedDriver가 맡는다.
 
 반환 dict: c (적용할 잔차 4축), gate (확률), spread (축별 퍼짐, diffusion 아니면 nan), pre (게이트·퍼짐 전 값).
 timings: 호출마다 걸린 시간 [s] (추론 p99 확인용). 입력을 장치로 옮기고 결과를 CPU로 가져오는 시간(동기화)까지 포함.
@@ -19,7 +19,7 @@ device: 'cpu'(기본), 'cuda', 'auto'(CUDA 있으면 cuda). diffusion 난수는 
 
 residual_stats(rows, scn): 공유 제어 기록에서 잔차가 한 일 요약 (헛보정·해로운 보정 비율, 평균 출력).
 replay(rows, scn, residual): 작업자 없는 기록(R0)을 잔차를 켠 것처럼 다시 계산. 잔차는 자기 관측을 바꾸지
-않으므로(단면이 추정 경로 기준, 기본 정책 관측에 토치 자세 없음) 작업자 없는 닫힌 루프와 같은 결과다
+않으므로(단면이 추정 경로 기준, 경로 오차 보정 모델 관측에 토치 자세 없음) 작업자 없는 닫힌 루프와 같은 결과다
 (learning/test/test_residual.py가 확인).
 """
 from __future__ import annotations
@@ -181,9 +181,9 @@ def timing_summary(timings) -> dict:
 
 
 def residual_stats(rows: dict, scn: dict, thr=FALSE_THR) -> dict:
-    """공유 제어 기록(용접 단계, 정책 주기만)에서 잔차가 한 일.
+    """공유 제어 기록(용접 단계, 모델 주기만)에서 잔차가 한 일.
 
-    need = 정답 보정 − base_c (기본 정책 위에 더 필요했던 보정), r = 쓴 잔차 residual_c.
+    need = 정답 보정 − base_c (경로 오차 보정 모델 위에 더 필요했던 보정), r = 쓴 잔차 residual_c.
     - res_active_frac: 어느 축이든 |r| > 기준인 주기 비율.
     - res_false_frac: 헛보정, 어느 축이든 |need| < 기준인데 |r| > 기준 (docs/residual-imitation.md 지표 표의 정의를
       정답 대신 실제 필요 보정으로 잼. 작업자 없는 실행에도 쓸 수 있게).
@@ -211,11 +211,11 @@ def residual_stats(rows: dict, scn: dict, thr=FALSE_THR) -> dict:
 
 def replay(rows: dict, residual, human_cfg: dict) -> dict:
     """작업자 없는 공유 제어 기록(잔차 없음)을 잔차를 켠 것처럼 다시 계산한 기록 (policy_c, residual_*, shared_c를 바꿈).
-    SharedDriver.step의 합성(잔차 + 사람 0 → 합계 한도 → 변화율)을 그대로 따른다. 사람 보정·초기화가 있는 기록은 받지 않는다.
+    SharedDriver.step의 합성(잔차 + 사람 0 → 합계 한도 → 변화율)을 그대로 따른다. 공유 제어 보정·초기화가 있는 기록은 받지 않는다.
     T_meas, T_target은 바꾸지 않으므로 오차는 명령 기준(episode_metrics의 cmd_*)으로 본다."""
     h = np.asarray(rows['human_c'], dtype=float)
     if np.abs(h).max() > 1e-9 or np.asarray(rows['reset_event']).astype(bool).any():
-        raise ValueError('replay는 사람 보정이 없는 기록(작업자 none)만 다시 계산할 수 있습니다')
+        raise ValueError('replay는 공유 제어 보정이 없는 기록(작업자 none)만 다시 계산할 수 있습니다')
     if hasattr(residual, 'reset'):
         residual.reset()
     limit, rate = np.asarray(human_cfg['limit'], float), np.asarray(human_cfg['max_rate'], float)

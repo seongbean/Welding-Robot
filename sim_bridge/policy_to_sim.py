@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""학습 정책 → Isaac Sim opti3: 규칙 전문가 대신 학습한 보정 정책이 매 주기 토치를 몰고, 닫힌 루프 오차를 잰다.
+"""학습 모델 → Isaac Sim opti3: 규칙 전문가 대신 학습한 경로 오차 보정 모델이 매 주기 토치를 몰고, 닫힌 루프 오차를 잰다.
 
-expert_to_sim.run_episode를 그대로 쓰고 토치 목표를 내는 부분만 정책(learning/policy_driver.py)으로 바꾼다.
-모재 자동 배치, 이음매 IK 도달 확인, 시작 자세 바로 놓기, lockstep, 기록은 전문가 실행(run_batch.py)과 같다.
-운동학 평가(learning.evaluate)는 로봇이 명령을 바로 따라간다고 가정했다. 여기서는 정책 관측의 토치 자세가 Isaac
+expert_to_sim.run_episode를 그대로 쓰고 토치 목표를 내는 부분만 모델(learning/policy_driver.py)로 바꾼다.
+모재 자동 배치, 이음매 역기구학 도달 확인, 시작 자세 바로 놓기, lockstep, 기록은 전문가 실행(run_batch.py)과 같다.
+운동학 평가(learning.evaluate)는 로봇이 명령을 바로 따라간다고 가정했다. 여기서는 모델 관측의 토치 자세가 Isaac
 실측이고, 오차도 실측 토치로 잰다.
 
-사용법 (저장소 루트에서, conda activate weld. 정책을 불러오려면 torch 필요)
+사용법 (저장소 루트에서, conda activate weld. 모델을 불러오려면 torch 필요)
   터미널 1: C:\\isaacsim\\python.bat sim_bridge\\isaac_opti3_receiver.py --lockstep [--headless]
   터미널 2:
     set K=outputs\\experiments\\20261123-kin-4fam
@@ -16,15 +16,15 @@ expert_to_sim.run_episode를 그대로 쓰고 토치 목표를 내는 부분만 
 - 시나리오: --scenarios 폴더의 *.json(make_scenarios) 또는 에피소드 *.npz(안의 시나리오). --split(기본 test)만 쓴다.
   운동학 실험의 시험 에피소드 폴더를 주면 운동학 평가와 같은 시나리오로 비교된다.
   --only(이름에 든 문자열), --per-family N(시편군마다 앞에서 N개), --pick N(시편군마다 강도 비율대로 N개), --limit N으로 줄인다.
-- 정책: policy.pt 경로, 또는 학습 없는 규칙 기준선 'rule' / 'rule-noprescan'.
+- 모델: policy.pt 경로, 또는 학습 없는 규칙 기준선 'rule' / 'rule-noprescan'.
 - 출력 (--out, 기본: --exp면 <실험>/runs/<--run>/isaac, 아니면 outputs/scratch/policy_isaac/<--run>):
   에피소드 .npz (끝나지 않으면 .failed.npz), receiver가 읽는 시나리오 사본 scenarios/*.json, 오차 요약 eval_isaac.json.
-  --run 기본값은 정책 폴더 이름(예: mlp_all) 또는 rule. 이미 있는 에피소드는 건너뛴다 (--overwrite로 다시).
-- 오차: 측정(실측 토치 − 실제 이음매, 위빙 뺌)과 명령(정책 보정 − 실제 이음매, 운동학 평가와 같은 정의).
+  --run 기본값은 모델 폴더 이름(예: mlp_all) 또는 rule. 이미 있는 에피소드는 건너뛴다 (--overwrite로 다시).
+- 오차: 측정(실측 토치 − 실제 이음매, 위빙 뺌)과 명령(모델 보정 − 실제 이음매, 운동학 평가와 같은 정의).
   --kin-eval(운동학 evaluate의 eval.json)을 주면 같은 에피소드의 운동학 오차를 옆에 놓는다.
 - --report-only: Isaac 없이 저장된 에피소드로 요약만 다시 낸다.
 - 화면 확인: receiver를 --headless 없이 띄우고 --only pipe_clean --limit 1처럼 하나씩 돌린다.
-- --sensor render: 정책 단면 관측을 계산 단면 대신 Isaac 렌더 손목 depth로 만든다 (최종 검증, docs/final-validation.md).
+- --sensor render: 모델 단면 관측을 계산 단면 대신 Isaac 렌더 손목 depth로 만든다 (최종 검증, docs/final-validation.md).
   receiver를 --exp <같은 실험> --wrist-live --depth-period 0.1로 띄운다. --render-noise-mm·--render-stereo·
   --render-dropout으로 depth 노이즈. 요약에 단면 측정 성공률이 더해진다. 기본 computed는 예전과 같다.
 """
@@ -180,12 +180,12 @@ def build_report(out: str, policy: str, kin_eval: str | None = None) -> dict:
 
 
 def print_report(res: dict) -> None:
-    print(f'\n정책 {res["policy"]}: Isaac 닫힌 루프 {res["n"]}개'
+    print(f'\n모델 {res["policy"]}: Isaac 닫힌 루프 {res["n"]}개'
           + (f', 끝나지 않은 실행 {len(res["failed_runs"])}개' if res['failed_runs'] else '')
           + (f', 시작 못 함(도달·배치) {len(res["skipped"])}개' if res.get('skipped') else ''))
     for name, why in (res.get('skipped') or {}).items():
         print(f'  시작 못 함 {name}: {why}')
-    print('RMS 좌우·높이 mm, 작업각·진행각 deg. 측정 = 실측 토치, 명령 = 정책 보정, 운동학 = 같은 에피소드 운동학 평가,'
+    print('RMS 좌우·높이 mm, 작업각·진행각 deg. 측정 = 실측 토치, 명령 = 모델 보정, 운동학 = 같은 에피소드 운동학 평가,'
           ' 괄호 = 보정 0 대비 개선율, 위빙 중심 좌우 = 위빙 한 주기 평균한 측정 좌우 (늦게 따라간 위빙 흔들림 뺌)')
     head = (f'{"묶음":<26}{"개수":>4}{"완료":>6}' + ''.join(f'{n:>16}' for n in ('좌우', '높이', '작업각', '진행각'))
             + f'{"위빙 중심 좌우":>13}{"추종95% mm":>11}{"뒤짐 mm":>8}')
@@ -215,16 +215,16 @@ def main(argv=None):
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--policy', required=True, help="policy.pt 경로, 또는 규칙 기준선 'rule' / 'rule-noprescan'")
-    ap.add_argument('--policy-device', default='auto', help='정책을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
+    ap.add_argument('--policy-device', default='auto', help='모델을 돌릴 장치 (auto = CUDA 있으면 GPU, cpu, cuda)')
     ap.add_argument('--scenarios', help='시나리오 *.json 또는 에피소드 *.npz 폴더 (--report-only면 없어도 됨)')
     ap.add_argument('--split', default='test', help="이 나눔의 시나리오만 (train, val, test, all)")
     ap.add_argument('--only', help='이름에 이 문자열이 든 시나리오만 (예: pipe_)')
     ap.add_argument('--per-family', type=int, help='시편군마다 앞에서 N개만')
     ap.add_argument('--limit', type=int, help='전체 앞에서 N개만')
     ap.add_argument('--pick', type=int, help='시편군마다 N개를 강도 비율대로 고르게 (shared_kinematic·shared_to_sim --pick과 같은 순서)')
-    ap.add_argument('--run', help='결과 폴더 이름 (기본: 정책 폴더 이름 또는 rule)')
+    ap.add_argument('--run', help='결과 폴더 이름 (기본: 모델 폴더 이름 또는 rule)')
     ap.add_argument('--out', help='출력 폴더 (기본: --exp면 <실험>/runs/<run>/isaac, 아니면 outputs/scratch/policy_isaac/<run>)')
-    ap.add_argument('--kin-eval', help='같은 정책의 운동학 eval.json (같은 에피소드 비교)')
+    ap.add_argument('--kin-eval', help='같은 모델의 운동학 eval.json (같은 에피소드 비교)')
     ap.add_argument('--follower-urdf', help='opti3.urdf 경로')
     ap.add_argument('--follower-config', default=os.path.join(REPO, 'weld_teleop', 'config', 'follower_opti3.yaml'))
     ap.add_argument('--home-q', default=HOME_Q, help='rad, receiver --initial-q와 같게 (모재 배치 기준)')
@@ -252,7 +252,7 @@ def main(argv=None):
         if not args.scenarios or not args.follower_urdf:
             ap.error('--scenarios와 --follower-urdf가 필요합니다 (요약만 다시 내려면 --report-only)')
         if args.policy not in RULES and not os.path.isfile(args.policy):
-            sys.exit(f'정책 파일이 없음: {args.policy}')
+            sys.exit(f'모델 파일이 없음: {args.policy}')
         todo_all = select(args.scenarios, args.split, args.only, args.per_family, args.limit)
         if args.pick:
             from learning.shared_kinematic import pick_spread
@@ -272,7 +272,7 @@ def main(argv=None):
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from expert_to_sim import SimLink, build_stepper, run_episode
             policy = load_policy(args.policy, args.policy_device)
-            print(f'정책 장치: {getattr(policy, "device", "규칙 (torch 없음)")}')
+            print(f'모델 장치: {getattr(policy, "device", "규칙 (torch 없음)")}')
             stepper = build_stepper(args.follower_config, args.follower_urdf)
             link = SimLink(args.listen, args.send, stepper.kin.nq)
             home = np.array([float(x) for x in args.home_q.split(',')])

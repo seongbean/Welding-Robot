@@ -1,5 +1,5 @@
-# 규칙 단계 상태기계 설정 (weld_cycle/state_machine.py CycleConfig, weld_cycle/driver.py MotionConfig).
-# 모두 가정값이다. 상태기계 임계값은 Isaac Sim 로그(추종 오차·단면 분실 분포)로, 용접기 시간은 실제 용접기 설정으로 바꾼다.
+# 용접 단계 전이 모듈 설정 (weld_cycle/state_machine.py CycleConfig, weld_cycle/driver.py MotionConfig).
+# 모두 가정값이다. 용접 단계 전이 모듈 임계값은 Isaac Sim 로그(추종 오차·단면 분실 분포)로, 용접기 시간은 실제 용접기 설정으로 바꾼다.
 cycle:
   start_pos_tol_mm: 1.0      # 시작 용접 자세 도달: 위치 오차 (Isaac 추종 오차 p95 0.33~0.41 mm보다 크게)
   start_ang_tol_deg: 2.0     # 시작 용접 자세 도달: 토치 방향 오차
@@ -27,6 +27,6 @@ motion:
   workspace_margin_mm: 150   # 작업공간 = (대기 위치 + 추정 이음매 + 홈·관절 이동 경로) 상자 + 여유. 벗어나면 하드 인터록
   ptp_speed_rad_s: 0.4       # Isaac 실행기의 홈 ↔ 대기 위치 관절 이동 속도 (가장 많이 도는 관절 기준)
 
-welder:                      # 시뮬·시연의 가상 용접기 (실제 용접기가 없어 점화·아크 OFF 확인을 타이머로 대신함)
+welder:                      # 시뮬레이션·시연의 가상 용접기 (실제 용접기가 없어 점화·아크 OFF 확인을 타이머로 대신함)
   ignite_delay_s: 0.2        # 아크 명령 뒤 전류 감지까지
   off_delay_s: 0.1           # 아크 OFF 명령 뒤 전류가 사라질 때까지

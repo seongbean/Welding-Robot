@@ -1,16 +1,16 @@
-"""전체 사이클 구동기: 규칙 상태기계 + 접근·후퇴 경로 + 용접 단계 구동기 + 가상 용접기 (numpy만 사용).
+"""전체 사이클 구동기: 용접 단계 전이 모듈 + 접근·후퇴 경로 + 용접 단계 구동기 + 가상 용접기 (numpy만 사용).
 
-용접 단계는 기존 구동기를 그대로 쓴다: 규칙 전문가(ExpertWeld로 감쌈), 정책 실행기(learning.policy_driver.PolicyDriver),
+용접 단계는 기존 구동기를 그대로 쓴다: 규칙 전문가(ExpertWeld로 감쌈), 모델 실행기(learning.policy_driver.PolicyDriver),
 공유 제어(learning.shared_control.SharedDriver). 이 구동기들은 용접 구간만 아는 그대로 두고, 그 밖의 단계(대기, 접근,
 점화 대기, 크레이터, 후퇴, 일시정지, fault)의 토치 목표는 여기서 만든다. step(dt, T_meas)가 PolicyDriver와 같은
 dict를 돌려주므로 sim_bridge/expert_to_sim.run_episode(make_driver)와 운동학 실행기(weld_cycle.run_kinematic)에 그대로 들어간다.
 
-기록 필드: phase = 상태기계 단계(idle, approach, arc_on, weld, crater, retract, paused, fault). arc_on 필드는 예전처럼
+기록 필드: phase = 용접 단계 전이 모듈 단계(idle, approach, arc_on, weld, crater, retract, paused, fault). arc_on 필드는 예전처럼
 '용접 단계 행' 표시이고(그래서 기존 평가·변환은 용접 행만 본다), 실제 용접기 명령은 arc_cmd, 전류 감지는 arc_detected.
 더하는 필드: cycle_stage(이동 구간 이름), arc_cmd, crater_cmd, arc_detected, cycle_event(전이 이유), track_err_mm,
 section_valid, ik_ok, workspace_ok, estop. 용접 구동기의 기록 필드(policy_c 등)는 용접 행에만 있고 나머지 행은 NaN.
 
-접근 목표는 용접 구동기의 시작 목표(start_target)다: 정책 구동기는 추정 경로(CAD + ICP) 위 보정 0 자세, 규칙 전문가는
+접근 목표는 용접 구동기의 시작 목표(start_target)다: 모델 구동기는 추정 경로(CAD + ICP) 위 보정 0 자세, 규칙 전문가는
 실제 이음매(특권). 접근 단계는 대기 위치 → 시작점 위(approach_height) → 손목 카메라로 시작 구간 찍기(scan_dwell) →
 용접 자세로 내려가기. 재개는 멈춘 진행도의 용접 자세로 바로 내려간다 (스캔 버퍼가 이미 있음).
 """
@@ -123,13 +123,13 @@ class AutoInputs:
 
 
 class CycleDriver:
-    """상태기계로 한 사이클(또는 n_cycles)을 돌린다. 용접 구동기 weld는 같은 모재 모델로 만든 것.
+    """용접 단계 전이 모듈로 한 사이클(또는 n_cycles)을 돌린다. 용접 구동기 weld는 같은 모재 모델로 만든 것.
 
     inputs(ctx) → dict(trigger, stop, estop, collision, interlock_reset 중 필요한 것). 기본 AutoInputs.
     faults: FaultPlan (시험용 고장 주입). stop_on_fault: fault에 들어가면 실행을 끝낸다 (실행기 기본).
-    T_park: 대기 위치 (None이면 추정 시작점에서 이등분 방향 park_lift_mm 위). on_status(status)로 IK 실패를 받는다.
+    T_park: 대기 위치 (None이면 추정 시작점에서 이등분 방향 park_lift_mm 위). on_status(status)로 역기구학 실패를 받는다.
     setup_joints를 부르면 홈 ↔ 대기 위치는 관절 이동이고, 그 구간의 step 결과에 q_target(관절 목표)이 들어간다
-    (실행기는 IK 없이 그 관절로 보냄). 부르지 않으면 q_target은 늘 None."""
+    (실행기는 역기구학 없이 그 관절로 보냄). 부르지 않으면 q_target은 늘 None."""
 
     def __init__(self, model, weld, T_park: np.ndarray | None = None, cfg: CycleConfig | None = None,
                  motion: MotionConfig | None = None, inputs=None, welder=None, faults: FaultPlan | None = None,
@@ -145,7 +145,7 @@ class CycleDriver:
         self.inputs = inputs or AutoInputs()
         self.stop_on_fault, self.n_cycles = bool(stop_on_fault), int(n_cycles)
         self.stop_requested = stop_requested or (lambda: False)
-        for k in ('c', 'base_c'):                   # 정책 구동기: 시작 보정 0 (놓인 자세가 아니라 접근으로 시작)
+        for k in ('c', 'base_c'):                   # 모델 구동기: 시작 보정 0 (놓인 자세가 아니라 접근으로 시작)
             if hasattr(weld, k):
                 getattr(weld, k)[:] = 0.0
         self.look = float(model.scn['sensors']['laser_lookahead'])
@@ -193,7 +193,7 @@ class CycleDriver:
     def setup_joints(self, fk, ik, q_home, q_seed) -> str:
         """Isaac 실행기용: 홈 자세 ↔ 대기 위치를 관절 공간 이동(PTP)으로 한다.
 
-        직선(데카르트)으로 홈에서 시작점까지 가면 IK가 이어지는 해 가지가 용접만 실행의 시작 자세와 달라질 수 있다
+        직선(데카르트)으로 홈에서 시작점까지 가면 역기구학이 이어지는 해 가지가 용접만 실행의 시작 자세와 달라질 수 있다
         (opti3 필릿: 용접 중 관절 리밋에 닿음, 파이프: 손목이 뒤집힌 채 귀환). 그래서 대기 위치(추정 시작점 위 park_lift_mm)의
         관절 자세를 q_seed(용접 경로를 따라 고른 시작점 해, expert_to_sim.check_reach)에서 이어 풀고 (팔이 안 닿으면 더 낮게), 홈과 그 사이는 관절 보간,
         대기 위치부터 모재 쪽은 지금처럼 직선 이동을 쓴다. fk(q) → 4x4, ik(T, seed) → (q, 받아들일 만한가, 오차).
@@ -212,7 +212,7 @@ class CycleDriver:
                 break
             q, q_park, lift = np.asarray(q_h, dtype=float), np.asarray(q_h, dtype=float), float(h)
         if q_park is None or lift < MIN_LIFT_MM:
-            return f'대기 위치 IK 실패 (시작점 위 {lift:.0f} mm까지, 오차 {err:.4f})'
+            return f'대기 위치 역기구학 실패 (시작점 위 {lift:.0f} mm까지, 오차 {err:.4f})'
         self.park_lift_used_mm = lift
         self.approach_height_used_mm = min(float(self.mc.approach_height_mm), lift)   # 스캔 높이도 닿는 곳까지만
         self.fk = fk
@@ -361,7 +361,7 @@ class CycleDriver:
         return ('lift', self.T_lift, self.mc.approach_speed_mm_s)
 
     def on_status(self, status: str) -> None:
-        """IK·관절 명령 결과 (Isaac 실행기). 'ik_failed'면 다음 주기 입력의 ik_ok가 거짓."""
+        """역기구학·관절 명령 결과 (Isaac 실행기). 'ik_failed'면 다음 주기 입력의 ik_ok가 거짓."""
         self.ik_ok = status != 'ik_failed'
 
     # --- 1주기

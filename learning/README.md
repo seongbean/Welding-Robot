@@ -1,23 +1,23 @@
-# 보정 정책 학습 (learning)
+# 경로 오차 보정 모델 학습 (learning)
 
-시뮬 규칙 전문가 에피소드 묶음으로 기준 보정 정책(작은 MLP 또는 GRU 행동 복제)을 학습하고, 보정 0 기준선 대비 정답 오차로 평가한다. 설계 근거는 [아키텍처](../docs/architecture.md), Claude Doc "에피소드 생성 사양"의 "기록 형식"과 "구현 순서".
+시뮬레이션 규칙 전문가 에피소드 묶음으로 경로 오차 보정 모델(작은 MLP 행동 복제, GRU는 비교용 옵션)을 학습하고, 보정 0 기준선 대비 정답 오차로 평가한다. 설계 근거는 [아키텍처](../docs/architecture.md), Claude Doc "에피소드 생성 사양"의 "기록 형식"과 "구현 순서".
 
 | 파일 | 하는 일 |
 | --- | --- |
 | `features.py` | 관측·행동 정의, 단면 거리 버퍼. 변환과 평가가 같은 코드를 쓴다 |
 | `to_lerobot.py` | 에피소드 .npz(100 Hz) → `frames.npz`(10 Hz, 학습용)와 LeRobotDataset |
-| `train_bc.py` | MLP/GRU 행동 복제, 입력 묶음 선택, `policy.pt` 저장 |
-| `evaluate.py` | 열린 루프(기록 관측으로 예측) + 닫힌 루프(운동학, 정책이 직접 토치를 몸) 평가. 정책 자리에 `rule`/`rule-noprescan`을 주면 학습 없는 규칙 기준선 |
+| `train_bc.py` | MLP 행동 복제(GRU는 비교용 옵션), 입력 묶음 선택, `policy.pt` 저장 |
+| `evaluate.py` | 열린 루프(기록 관측으로 예측) + 닫힌 루프(운동학, 모델이 직접 토치를 몸) 평가. 모델 자리에 `rule`/`rule-noprescan`을 주면 학습 없는 규칙 기준선 |
 | `report_evals.py` | 여러 `eval.json`을 표 하나로 (실험 워크플로 요약) |
-| `policy_driver.py` | Isaac 정책 실행기(`sim_bridge/policy_to_sim.py`)의 정책 구동과 실측 기준 닫힌 루프 오차 |
+| `policy_driver.py` | Isaac 모델 실행기(`sim_bridge/policy_to_sim.py`)의 모델 구동과 실측 기준 닫힌 루프 오차 |
 | `shared_control.py` | 공유 제어 규칙(클러치, 유지 오프셋, 초기화, 축별 권한·한도), 구동기 `SharedDriver`(잔차 + 사람 합계 한도·변화율, 잔차 사건, 기록 필드), 잔차 학습 프레임 `residual_frames`, 묶음 정답 `chunk_labels` (공유 제어 실행기 `sim_bridge/shared_to_sim.py`가 씀) |
 | `virtual_operator.py` | 가상 작업자: 실제 이음매 대비 토치 어긋남(특권 정보)을 지연·문턱을 두고 보고 리더를 움직여 보정. 성격 묶음 `standard`, `eager`, `lazy`, `random` |
-| `shared_kinematic.py` | 운동학 공유 제어 실행기: Isaac 없이 고정 기본 정책 + 가상 작업자로 합성 개입 에피소드를 만들고 오차·개입을 요약 |
+| `shared_kinematic.py` | 운동학 공유 제어 실행기: Isaac 없이 고정한 경로 오차 보정 모델 + 가상 작업자로 합성 개입 에피소드를 만들고 오차·개입을 요약 |
 | `residual_nets.py` | 잔차 모델 신경망 넷: MLP(R1), 묶음 MLP(R2), ACT(R3), Diffusion(R4). 입력 = 관측 57 + base_c, 출력 = 앞으로 H 주기 잔차 4축 + 게이트 |
 | `train_residual.py` | 공유 제어 기록 → 잔차 모델 학습 (`residual.pt`), 검증 기록으로 오프라인 지표·CPU 추론 시간 |
 | `residual_policy.py` | 잔차 실행기: 묶음 이어 붙이기(temporal ensembling, Diffusion 샘플 고르기), 게이트 히스테리시스·램프, 퍼짐 축소. `SharedDriver(residual=...)`와 `--residual`에 들어감. 작업자 없는 기록 다시 계산(`replay`), 헛보정 요약(`residual_stats`) |
 | `residual_experiment.py` | 잔차 비교 R0~R4 한 명령: 데이터 → 학습(모델 × 학습 수 × 시드) → 시험 A(작업자 없음·있음)·시험 B(음성) → `report.md` |
-| `base_policy.py`, `base_policies.json` | 고정한 기본 정책(base-v1) 이름과 sha256 확인 ([docs/policies.md](../docs/policies.md)) |
+| `base_policy.py`, `base_policies.json` | 고정한 경로 오차 보정 모델(base-v1) 이름과 sha256 확인 ([docs/policies.md](../docs/policies.md)) |
 
 ## 관측과 행동
 
@@ -90,17 +90,17 @@ GitHub Actions의 "Experiment" 워크플로(`.github/workflows/experiment.yml`)�
 떨어진 뒤로는 사용자 PC에서 `run_experiment`로 돌린다.
 
 - 나눔은 시나리오의 `episode.split`(에피소드 단위 학습 80 · 검증 10 · 시험 10, 가혹은 모두 시험).
-- 평가 결과는 `runs/<정책>/eval.json`(`--name X`면 `eval_X.json`, 규칙 기준선은 `runs/rule/eval.json`), 학습 곡선은 `train_log.json`.
-- 높이 오차는 시작 30 mm와 나머지로도 나눠 나온다. 시작 구간 스캔으로 학습한 정책(`policy.pt`의 `prescan`)은 닫힌 루프에서도 스캔을 넣는다.
+- 평가 결과는 `runs/<모델>/eval.json`(`--name X`면 `eval_X.json`, 규칙 기준선은 `runs/rule/eval.json`), 학습 곡선은 `train_log.json`.
+- 높이 오차는 시작 30 mm와 나머지로도 나눠 나온다. 시작 구간 스캔으로 학습한 모델(`policy.pt`의 `prescan`)은 닫힌 루프에서도 스캔을 넣는다.
 - 닫힌 루프 평가는 로봇이 명령을 바로 따라간다고 가정한다. Isaac 추종 오차는 들어가지 않는다.
 - `--seam-path synth`(또는 `synth-clean`, `capture --seam-captures <폴더>`)면 닫힌 루프의 추정 경로를 시나리오의 ICP 잔차 대신
   이음매 경로 모듈(고정 카메라 점군 → ICP)로 에피소드마다 계산한다. 결과는 `eval_seam_<모드>.json`이고 시편군별 경로 잔차 요약이 붙는다
-  ([seam_path/README.md](../seam_path/README.md) "정책 실행기에 연결"). `shared_kinematic`, `weld_cycle.run_kinematic`도 같은 옵션.
-  Isaac에서 정책이 직접 opti3를 모는 닫힌 루프는 `sim_bridge/policy_to_sim.py` ([sim_bridge/README.md](../sim_bridge/README.md) "학습 정책으로 몰기").
+  ([seam_path/README.md](../seam_path/README.md) "모델 실행기에 연결"). `shared_kinematic`, `weld_cycle.run_kinematic`도 같은 옵션.
+  Isaac에서 모델이 직접 opti3를 모는 닫힌 루프는 `sim_bridge/policy_to_sim.py` ([sim_bridge/README.md](../sim_bridge/README.md) "학습 모델로 몰기").
 
 ### 합성 개입 에피소드 (운동학 공유 제어)
 
-잔차 모델 사전학습용 데이터다 ([docs/residual-imitation.md](../docs/residual-imitation.md) "데이터 부족 대응"). 고정 기본 정책(base-v1,
+잔차 모델 사전학습용 데이터다 ([docs/residual-imitation.md](../docs/residual-imitation.md) "데이터 부족 대응"). 고정한 경로 오차 보정 모델(base-v1,
 [docs/policies.md](../docs/policies.md))이 용접하고, 가상 작업자가 Isaac 화면을 보는 사람처럼 실제 이음매 대비 토치 어긋남을 보고
 리더를 움직인다. 리더 입력은 실제 리더와 같은 공유 제어 규칙(축척 0.1·0.25, 한도 ±5 mm·±10°, 초당 20 mm·30°, 클러치,
 유지 오프셋, 초기화 버튼)을 거치고, 기록 형식은 Isaac 공유 제어(`sim_bridge/shared_to_sim.py`)와 같다. 로봇은 명령을 바로 따라간다고
@@ -117,9 +117,9 @@ python -m learning.shared_kinematic --policy %K%\runs\mlp_all\policy.pt --base-t
 
 - 출력: `<실험>/runs/<--run>/shared_kin/<시나리오>.npz`, 오차 요약 `eval_shared.json`(시편군별, 명령 오차 = 운동학 평가 정의),
   개입 요약 `interventions.json`. 이미 있는 기록은 건너뛰므로 멈춘 뒤 같은 명령으로 이어진다. `--report-only --out <폴더>`로 요약만.
-- `--operator none`은 개입 없이 기본 정책만 돈다 (잔차 비교의 R0). `--operator mix:eager,lazy`는 에피소드마다 두 성격 중 하나 (두 번째 실험).
+- `--operator none`은 개입 없이 경로 오차 보정 모델만 돈다 (잔차 비교의 R0). `--operator mix:eager,lazy`는 에피소드마다 두 성격 중 하나 (두 번째 실험).
 - 작업자 난수와 단면 센서 노이즈는 시나리오 이름(+ `--seed`)으로 정해져, 다시 돌려도 같은 개입이 나온다.
-- 잔차 학습 프레임은 `learning.shared_control.residual_frames(기록)`(정답 = 기본 정책 위에 실제로 더한 `shared_c`), 묶음 정답은
+- 잔차 학습 프레임은 `learning.shared_control.residual_frames(기록)`(정답 = 경로 오차 보정 모델 위에 실제로 더한 `shared_c`), 묶음 정답은
   `chunk_labels`. 학습은 아래 "잔차 모델 비교".
 - `--residual <residual.pt>`: 학습한 잔차를 켜고 돈다 (`--no-gate`, `--no-spread`). `--cam-bias-random 0.5,0.5,1,1`: 에피소드마다
   ± 안에서 뽑은 치우침을 더함 (음성 시험 B). `--pick N`: 시편군마다 N개를 강도 비율대로 (`--per-family`는 이름순 앞 N개).
@@ -131,7 +131,7 @@ python -m learning.shared_kinematic --policy %K%\runs\mlp_all\policy.pt --base-t
 
 ### 잔차 모델 비교 (R0~R4)
 
-[docs/residual-imitation.md](../docs/residual-imitation.md) "평가 계획"을 운동학으로 돌린다. 기본 정책 base-v1 위에서 같은 합성 개입
+[docs/residual-imitation.md](../docs/residual-imitation.md) "평가 계획"을 운동학으로 돌린다. 경로 오차 보정 모델 base-v1 위에서 같은 합성 개입
 데이터로 MLP(R1), 묶음 MLP(R2), ACT(R3), Diffusion(R4) 잔차를 학습해 잔차 없음(R0)과 비교한다. 시나리오와 base-v1을 놓은 뒤 한 명령이다.
 
 ```bat
@@ -149,7 +149,7 @@ python -m learning.residual_experiment --exp %E% --jobs 8
   닫힌 루프와 같고(테스트가 확인), 모델마다 수십 초면 된다. 작업자가 잔차 위에서 다시 개입하는 닫힌 루프는 `--op-sizes`·`--op-seeds`만.
 - latency 단계: `--judge-sizes` × 첫 시드 모델을 제어 장치(`--latency-device`, 기본 auto = CUDA 있으면 GPU)에 올려 10 Hz로 600번
   부르고 p99를 잰다(입력 복사·동기화 포함, 모델당 약 1분). 채택 판단은 이 p99로, eval의 CPU 1스레드 p99는 참고로 적는다.
-  Isaac 실행기(`shared_to_sim.py`)는 잔차와 기본 정책을 CUDA가 보이면 GPU에서 돌린다(`--residual-device`, `--policy-device`, 기본 auto).
+  Isaac 실행기(`shared_to_sim.py`)는 잔차와 경로 오차 보정 모델을 CUDA가 보이면 GPU에서 돌린다(`--residual-device`, `--policy-device`, 기본 auto).
   Isaac 렌더를 켠 채 같은 PC에서 잴 때는 `--stage latency --latency-label isaac`(→ `latency_cuda_isaac.json`, 판단에 먼저 씀).
   nvidia-smi가 있으면 재는 동안 GPU 메모리·사용률도 적는다.
 - unseen 단계: 학습에 안 쓴 고정 치우침 묶음(`--unseen-bias`, 세미콜론으로 여럿, 기본 `0,0,0,0;0,0.25,0.5,0;0,1,2,0;0,0.3,-0.7,0`)마다
@@ -179,10 +179,10 @@ python -m learning.residual_experiment --exp %E% --jobs 8
 
 ## 다음 단계
 
-- DAgger는 보류했다(사용자 결정). 지금 관측에서는 정책 출력이 다음 관측을 거의 바꾸지 않아([수량·섭동 비교](../docs/experiments/20261118-t-quantity-perturb.md)) 시뮬 DAgger로 얻을 것이 적다. Isaac 닫힌 루프에서도 명령 오차가 운동학과 같았다([20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)). 카메라 시야가 토치를 따라 움직이는 효과를 모델링하거나, 정책 출력에 따라 바뀌는 입력을 넣을 때 다시 본다.
+- DAgger는 보류했다(사용자 결정). 지금 관측에서는 모델 출력이 다음 관측을 거의 바꾸지 않아([수량·섭동 비교](../docs/experiments/20261118-t-quantity-perturb.md)) 시뮬레이션 DAgger로 얻을 것이 적다. Isaac 닫힌 루프에서도 명령 오차가 운동학과 같았다([20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)). 카메라 시야가 토치를 따라 움직이는 효과를 모델링하거나, 모델 출력에 따라 바뀌는 입력을 넣을 때 다시 본다.
 - 최종 검증이 Isaac이라 실제 depth 카메라 측정은 범위 밖이다. 센서 노이즈는 렌더 센서 `--render-stereo`·`--render-dropout`으로 민감도만 본다.
 - 이전 Isaac 기록은 `python -m sim_errors.resense`로 지금 센서 설정(스캔 포함)을 넣은 뒤 다시 변환한다.
 - Isaac 기록(코너·V홈·파이프 1/5 묶음, [20261124-isaac-4fam](../docs/experiments/20261124-isaac-4fam.md))으로 학습·평가해 운동학 결과와 비교.
 - 공용 MLP의 Isaac 닫힌 루프는 끝났다(시험 240개 모두 완료, 명령 오차 = 운동학, 뚫음 없음, [20261125-isaac-policy](../docs/experiments/20261125-isaac-policy.md)). 남은 것: 같은 실행기로 규칙 기준선.
-- 공유 제어 실행기(`sim_bridge/shared_to_sim.py`, 규칙은 `learning/shared_control.py`)와 운동학 공유 제어 실행기(`shared_kinematic.py`, 가상 작업자)로 base-v1 위 개입 에피소드를 모은 뒤, `residual_frames`로 뽑은 프레임(정답 = 기본 정책 위에 실제로 더한 보정)으로 잔차 모델을 학습한다. 첫 비교(손목 카메라 고정 치우침, `residual_experiment.py`)는 [20261217-residual-cam](../docs/experiments/20261217-residual-cam.md), 설계는 [docs/residual-imitation.md](../docs/residual-imitation.md).
+- 공유 제어 실행기(`sim_bridge/shared_to_sim.py`, 규칙은 `learning/shared_control.py`)와 운동학 공유 제어 실행기(`shared_kinematic.py`, 가상 작업자)로 base-v1 위 개입 에피소드를 모은 뒤, `residual_frames`로 뽑은 프레임(정답 = 경로 오차 보정 모델 위에 실제로 더한 보정)으로 잔차 모델을 학습한다. 첫 비교(손목 카메라 고정 치우침, `residual_experiment.py`)는 [20261217-residual-cam](../docs/experiments/20261217-residual-cam.md), 설계는 [docs/residual-imitation.md](../docs/residual-imitation.md).
 - 파이프의 다른 자세(관 아래쪽까지 5G 전체, 세운 관 2G).

@@ -1,10 +1,10 @@
-# 렌더 손목 단면을 정책 관측으로: 최종 묶음 운동학 점검 (base-v1, 광선 추적)
+# 렌더 손목 단면을 모델 관측으로: 최종 묶음 운동학 점검 (base-v1, 광선 추적)
 
 실험 ID `20261217-final-sensing` · [실험 기록 목록](README.md) · 절차와 옵션은 [최종 검증](../final-validation.md)
 
 ## 왜
 
-최종 검증을 Isaac Sim에서 하기로 하면서(설계 결정 "최종 검증 환경"), 정책이 계산 단면(`part_errors.section_fit`) 대신 렌더 손목
+최종 검증을 Isaac Sim에서 하기로 하면서(설계 결정 "최종 검증 환경"), 모델이 계산 단면(`part_errors.section_fit`) 대신 렌더 손목
 depth에서 잰 단면을 받는 폐루프를 더했다 (receiver `--wrist-live` + 실행기 `--sensor render`). Isaac을 띄우기 전에, 같은 측정 경로를
 numpy 광선 추적 depth(`--sensor raycast`)로 운동학 실행기에서 돌려 고정 base-v1이 렌더 단면에서 얼마나 달라지는지 본다.
 시험 시나리오는 새 최종 묶음(`make_scenarios --holdout`, 학습 묶음과 난수 열쇠가 겹치지 않음)이다.
@@ -12,7 +12,7 @@ numpy 광선 추적 depth(`--sensor raycast`)로 운동학 실행기에서 돌�
 ## 방법 (클라우드 4코어, 2026-12-17)
 
 - 묶음: 시편군마다 분포 안 `in` = 혼합 3 + 가혹 1 (16개), 범위 2배 `x2` = 혼합 2 (8개, `--range-scale 2`). 나눔 `final`.
-- 정책: Release base-policy-v1 (해시 확인), 작업자 없음, 잔차 없음. 운동학 `learning.shared_kinematic`.
+- 모델: Release base-policy-v1 (해시 확인), 작업자 없음, 잔차 없음. 운동학 `learning.shared_kinematic`.
 - 센서 세 가지: `computed`(학습과 같은 계산 단면), `raycast` 캡슐 가접(receiver 기본 모양), `raycast` 타원체 가접
   (`--raycast-tack-shape ellipsoid`, 계산 모델 `tack_height`와 같은 모양). 광선 추적은 0.25 s마다 한 장, 영역 128 px.
 - 캡슐 `in`은 틈새 보정(아래) 전 코드로 돌렸다. 범위 2배 캡슐은 버린 틈새 보정 첫 판으로 돌아 결과에서 뺐다.
@@ -48,7 +48,7 @@ done
 ## 고친 것 (이 실험 중)
 
 - **가접 모양 옵션:** receiver `--tack-shape capsule|ellipsoid`(기본 capsule), `tack_triangles(shape=)`, 실행기 `--raycast-tack-shape`.
-  캡슐은 가접 끝에서 계산 모델보다 0.3~0.5 mm 높아, 렌더 단면을 받은 정책이 가접 앞뒤에서 토치를 더 올렸다. 타원체로 바꾸면
+  캡슐은 가접 끝에서 계산 모델보다 0.3~0.5 mm 높아, 렌더 단면을 받은 모델이 가접 앞뒤에서 토치를 더 올렸다. 타원체로 바꾸면
   분포 안 높이 RMS 0.29 → 0.23 mm, 위빙 폭·속도 오차도 계산 단면 수준(0.12 → 0.04, 0.16 → 0.07)으로 돌아온다.
 - **가접 아래 틈새:** 필릿에서 가접이 측정 위치의 뿌리를 덮으면 가장 낮은 웹 점이 가접 높이라 틈새가 가접 높이만큼(코너 2.7 mm)
   부풀어 보인다. 이때 `WristSensor`가 직전 틈새를 이어 쓴다. 가접 구간 웹 점을 빼고 다시 재는 첫 판은 남은 점이 적을 때 틈새가

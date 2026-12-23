@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """전체 사이클 기록 요약: Isaac 실행기(shared_to_sim·expert_to_sim --full-cycle)나 운동학 실행기가 쓴 사이클 기록 폴더를 읽어
-결과별 수, 단계별 시간, 일시정지 이유, 아크 단계 밖 아크 명령, 그리고 상태기계 임계값을 정할 근거를 낸다.
+결과별 수, 단계별 시간, 일시정지 이유, 아크 단계 밖 아크 명령, 그리고 용접 단계 전이 모듈 임계값을 정할 근거를 낸다.
 
 임계값 근거 (용접 단계 행만, 고장을 넣지 않은 에피소드만):
 - 추종 오차(track_err_mm, 실측 토치 − 직전 목표): p95·p99·최대, 임계값 track_err_mm(기본 3 mm)을 넘은 가장 긴 연속 시간
@@ -147,7 +147,7 @@ def main(argv=None):
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('folders', nargs='+', help='사이클 기록 폴더 (*.npz)')
-    ap.add_argument('--cycle-config', help='비교할 상태기계 설정 yaml (기본 weld_cycle/config/cycle.yaml)')
+    ap.add_argument('--cycle-config', help='비교할 용접 단계 전이 모듈 설정 yaml (기본 weld_cycle/config/cycle.yaml)')
     ap.add_argument('--name', default='cycle_summary.json', help='폴더마다 쓸 요약 파일 이름')
     args = ap.parse_args(argv)
     cfg = CycleConfig.load(args.cycle_config)

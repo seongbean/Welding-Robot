@@ -1,4 +1,4 @@
-# 모재 오차 분포 (Isaac Sim 시뮬용). 범위는 이 로봇이 감당한다고 약속하는 공차 사양이다 (docs/tolerance-spec.md).
+# 모재 오차 분포 (Isaac Sim 시뮬레이션용). 범위는 이 로봇이 감당한다고 약속하는 공차 사양이다 (docs/tolerance-spec.md).
 # 근거는 아직 모두 가정. 범위를 바꾸면 사양 표도 같이 고친다.
 # 표기: [lo, hi] = 균등분포 구간, 숫자 하나 = ±그 값 대칭 균등분포. 길이 mm, 각도 deg.
 # 계획 문서: "모재 오차 모델링 계획" (Claude Doc), sim_errors/README.md
@@ -59,7 +59,7 @@ sensors:                   # laser_* = 토치 앞 이음매 단면 센서 모델
 expert:                    # 규칙 전문가 (privileged: 실제 경로를 안다)
   travel_speed_mm_s: 5.0
   min_speed_ratio: 0.5
-  speed_drop_per_gap_mm: 0.15  # 틈새 1 mm당 속도 감소 비율. WPS 값으로 바꿀 것 (시뮬로 검증 불가)
+  speed_drop_per_gap_mm: 0.15  # 틈새 1 mm당 속도 감소 비율. WPS 값으로 바꿀 것 (시뮬레이션으로 검증 불가)
   weave_amp_mm: 1.0            # 위빙 진폭 = 기본 + 틈새 비례, 상한
   weave_amp_per_gap: 1.0
   weave_amp_max_mm: 3.0

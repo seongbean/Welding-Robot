@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""운동학 전체 사이클 실행기: Isaac 없이(CPU만) 규칙 상태기계로 대기 → 접근 → 점화 → 용접 → 크레이터 → 후퇴를 돌린다.
+"""운동학 전체 사이클 실행기: Isaac 없이(CPU만) 용접 단계 전이 모듈로 대기 → 접근 → 점화 → 용접 → 크레이터 → 후퇴를 돌린다.
 
 로봇은 명령을 바로 따라간다고 가정한다 (운동학 평가와 같음: 실측 토치 = 보낸 목표). 용접 단계는 규칙 전문가(expert),
-규칙 기준선(rule) 또는 학습 정책(policy.pt)이 몬다. 시작 트리거는 첫 주기에 자동으로 누르고, 일시정지 뒤에는
+규칙 기준선(rule) 또는 학습 모델(policy.pt)이 몬다. 시작 트리거는 첫 주기에 자동으로 누르고, 일시정지 뒤에는
 --resume-after초 뒤 다시 누른다. --inject로 고장을 넣어 안전 쪽 전이를 확인한다 (weld_cycle/faults.py).
 
-사용법 (저장소 루트에서. 학습 정책은 torch 필요, expert·rule은 numpy만)
+사용법 (저장소 루트에서. 학습 모델은 torch 필요, expert·rule은 numpy만)
   python -m weld_cycle.run_kinematic --scenarios outputs/experiments/20261123-kin-4fam/batch --split test --per-family 2
   python -m weld_cycle.run_kinematic --scenarios <폴더> --weld <policy.pt> --base-tag base-v1 --exp 20261216-cycle
   python -m weld_cycle.run_kinematic --scenarios <폴더> --inject seam_lost@0.5:1.0 --inject ignition_fail ...
@@ -13,7 +13,7 @@
 - 시나리오 고르기(--split, --only, --per-family, --limit)는 sim_bridge/policy_to_sim.py와 같다. 기본 --split all.
 - 출력 (--out, 기본: --exp면 <실험>/runs/<--run>/cycle_kin, 아니면 outputs/scratch/cycle_kin/<--run>):
   <시나리오>.npz (결과가 done이 아니면 .failed.npz), 사이클 요약 cycle_report.json (결과별 수, 단계별 시간, 전이 목록).
-  기록 필드는 weld_cycle/driver.py 설명. 사이클 기록은 시연·상태기계 확인용이고 학습 데이터가 아니다.
+  기록 필드는 weld_cycle/driver.py 설명. 사이클 기록은 시연·용접 단계 전이 모듈 확인용이고 학습 데이터가 아니다.
 """
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--scenarios', required=True, help='시나리오 *.json 또는 에피소드 *.npz 폴더, 또는 .json 하나')
     ap.add_argument('--weld', default='expert', help="용접 단계 구동기: expert(규칙 전문가) | rule | policy.pt 경로")
-    ap.add_argument('--base-tag', help='고정 기본 정책 이름 (예: base-v1). 주면 sha256을 확인한다')
+    ap.add_argument('--base-tag', help='고정한 경로 오차 보정 모델 이름 (예: base-v1). 주면 sha256을 확인한다')
     ap.add_argument('--split', default='all')
     ap.add_argument('--only')
     ap.add_argument('--per-family', type=int)
@@ -157,9 +157,9 @@ def main(argv=None):
     ap.add_argument('--inject', action='append', default=[], help='고장 주입 (여러 번 가능), 예: seam_lost@0.5:1.0')
     ap.add_argument('--resume-after', type=float, default=1.0,
                     help='일시정지 뒤 시작 트리거를 다시 누르기까지 [s]. 음수면 재개하지 않음 (결과 timeout)')
-    ap.add_argument('--cycle-config', help='상태기계 설정 yaml (기본 weld_cycle/config/cycle.yaml)')
-    ap.add_argument('--set', action='append', default=[], metavar='이름=값', help='상태기계 설정 하나 바꿈')
-    ap.add_argument('--run', help='결과 폴더 이름 (기본: expert, rule 또는 정책 폴더 이름)')
+    ap.add_argument('--cycle-config', help='용접 단계 전이 모듈 설정 yaml (기본 weld_cycle/config/cycle.yaml)')
+    ap.add_argument('--set', action='append', default=[], metavar='이름=값', help='용접 단계 전이 모듈 설정 하나 바꿈')
+    ap.add_argument('--run', help='결과 폴더 이름 (기본: expert, rule 또는 모델 폴더 이름)')
     ap.add_argument('--out', help='출력 폴더 (기본: --exp면 <실험>/runs/<run>/cycle_kin, 아니면 outputs/scratch/cycle_kin/<run>)')
     ap.add_argument('--jobs', type=int, default=1)
     from seam_path import runtime as seam_runtime
@@ -180,7 +180,7 @@ def main(argv=None):
         try:
             tag, digest = identify(args.weld, args.base_tag)
         except ValueError as e:
-            sys.exit(f'기본 정책 확인 실패: {e}')
+            sys.exit(f'경로 오차 보정 모델 확인 실패: {e}')
     run = args.run or tag or (args.weld if args.weld in ('expert', 'rule', 'rule-noprescan')
                               else os.path.basename(os.path.dirname(os.path.abspath(args.weld))) or 'policy')
     out = args.out or str(paths.exp_dir(args.exp, 'runs') / run / 'cycle_kin' if args.exp

@@ -75,7 +75,7 @@ def test_operator_leader_pose_maps_back_through_human_correction():
 
 
 def test_operator_cancels_camera_bias():
-    """깨끗한 모재 + 카메라 보정 오차: 기본 정책은 치우친 단면을 그대로 따라가고, 작업자가 그만큼 되돌린다."""
+    """깨끗한 모재 + 카메라 보정 오차: 경로 오차 보정 모델은 치우친 단면을 그대로 따라가고, 작업자가 그만큼 되돌린다."""
     scn = set_cam_bias(scenario(length=0.12, clean=True), BIAS)
     hc = HumanCorrection().config()
     quiet = dataclasses.replace(STYLES['standard'], tremor_mm=0.0, tremor_deg=0.0)

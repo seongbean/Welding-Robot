@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""운동학 공유 제어 실행기: Isaac 없이(CPU만) 고정 기본 정책 + 가상 작업자로 합성 개입 에피소드를 만든다.
+"""운동학 공유 제어 실행기: Isaac 없이(CPU만) 고정한 경로 오차 보정 모델 + 가상 작업자로 합성 개입 에피소드를 만든다.
 
 docs/residual-imitation.md "구현 순서" 2의 실행기다. sim_bridge/shared_to_sim.py(Isaac + 실제 SO-102 리더)와 같은
 SharedDriver를 쓰고, 다른 점은 둘이다.
@@ -12,7 +12,7 @@ residual_frames로 잔차 학습 프레임을 만든다.
   K=outputs/experiments/20261123-kin-4fam
   python -m learning.shared_kinematic --policy $K/runs/mlp_all/policy.pt --base-tag base-v1 \\
       --scenarios $K/episodes --split train --cam-bias 0,0.5,1,0 --operator standard --exp 20261204-residual-cam --jobs 8
-  python -m learning.shared_kinematic ... --operator none --split test     # 기본 정책만 (R0, 개입 없음)
+  python -m learning.shared_kinematic ... --operator none --split test     # 경로 오차 보정 모델만 (R0, 개입 없음)
   python -m learning.shared_kinematic --report-only --out <출력 폴더>        # 저장된 기록으로 요약만 다시
 
 - 시나리오: --scenarios 폴더의 *.json(make_scenarios) 또는 에피소드 *.npz. --split(기본 train), --only, --per-family,
@@ -21,11 +21,11 @@ residual_frames로 잔차 학습 프레임을 만든다.
   (첫 잔차 실험: 0,0.5,1,0). 시나리오에 이미 있으면 그 값을 쓴다 (--cam-bias 0,0,0,0으로 지움).
 - --operator: standard | eager | lazy | random | mix:eager,lazy | none. 작업자 난수는 시나리오 이름과 --seed로 정해
   다시 돌려도 같은 개입이 나온다.
-- 사람 보정 설정(--pos-scale 등)은 shared_to_sim.py와 같은 기본값 (축척 0.1·0.25, 한도 ±5 mm·±10°, 초당 20 mm·30°).
+- 공유 제어 보정 설정(--pos-scale 등)은 shared_to_sim.py와 같은 기본값 (축척 0.1·0.25, 한도 ±5 mm·±10°, 초당 20 mm·30°).
 - 출력 (--out, 기본: --exp면 <실험>/runs/<--run>/shared_kin, 아니면 outputs/scratch/shared_kin/<--run>):
   <시나리오>.npz (끝까지 못 가면 .failed.npz), 오차 요약 eval_shared.json (명령 오차 = 운동학 평가와 같은 정의),
-  개입 요약 interventions.json (기록별 요약 행 캐시 eval_rows.json). --run 기본값은 --base-tag 또는 정책 폴더 이름. 이미 있는 기록은 건너뛴다 (--overwrite).
-- --residual residual.pt: 학습한 잔차 모델(learning/train_residual.py)을 기본 정책 위에 켠다 (실행기
+  개입 요약 interventions.json (기록별 요약 행 캐시 eval_rows.json). --run 기본값은 --base-tag 또는 모델 폴더 이름. 이미 있는 기록은 건너뛴다 (--overwrite).
+- --residual residual.pt: 학습한 잔차 모델(learning/train_residual.py)을 경로 오차 보정 모델 위에 켠다 (실행기
   learning/residual_policy.py, 게이트·퍼짐 축소 포함, --no-gate·--no-spread로 끔). 요약에 잔차 헛보정·해로운 보정
   비율(residual_stats)과 추론 시간이 더해진다.
 - --cam-bias-random 좌우,높이,작업각,진행각: 에피소드마다 ±값 안에서 고르게 뽑은 치우침을 --cam-bias(또는 시나리오 값)
@@ -154,7 +154,7 @@ _WORKER: dict = {}
 
 
 def _job(job: dict) -> dict:
-    """프로세스 하나에서 에피소드 하나 (정책은 프로세스마다 한 번만 불러옴)."""
+    """프로세스 하나에서 에피소드 하나 (모델은 프로세스마다 한 번만 불러옴)."""
     path = job['policy']
     if path not in _WORKER:
         if path not in RULES:
@@ -265,7 +265,7 @@ def build_report(out: str, policy: str | None = None, jobs: int = 1) -> dict:
 
 
 def print_report(res: dict) -> None:
-    print(f'\n정책 {res["policy"]}: 운동학 공유 제어 {res["n"]}개'
+    print(f'\n모델 {res["policy"]}: 운동학 공유 제어 {res["n"]}개'
           + (f', 끝까지 못 간 실행 {len(res["failed_runs"])}개' if res['failed_runs'] else ''))
     print('RMS 좌우·높이 mm, 작업각·진행각 deg (토치 보정 − 정답, 괄호 = 보정 0 대비 개선율). '
           '클러치 = 에피소드당 평균 횟수, 쥔 시간·보정 구간 = 시간 비율')
@@ -291,8 +291,8 @@ def main(argv=None):
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--policy', help="기본 정책 policy.pt 경로 (또는 규칙 기준선 'rule')")
-    ap.add_argument('--base-tag', help='고정 기본 정책 이름 (예: base-v1). 주면 sha256이 learning/base_policies.json과 '
+    ap.add_argument('--policy', help="경로 오차 보정 모델 policy.pt 경로 (또는 규칙 기준선 'rule')")
+    ap.add_argument('--base-tag', help='고정한 경로 오차 보정 모델 이름 (예: base-v1). 주면 sha256이 learning/base_policies.json과 '
                                        '같아야 시작한다')
     ap.add_argument('--scenarios', help='시나리오 *.json 또는 에피소드 *.npz 폴더')
     ap.add_argument('--split', default='train', help='쓸 나눔 train | val | test | all (기본 train: 잔차 학습 데이터)')
@@ -320,7 +320,7 @@ def main(argv=None):
     ap.add_argument('--rate-mm', type=lambda s: floats(s, 2), default=[20.0, 20.0], help='좌우,높이 초당 변화 [mm/s]')
     ap.add_argument('--rate-deg', type=lambda s: floats(s, 2), default=[30.0, 30.0], help='작업각,진행각 초당 변화 [deg/s]')
     ap.add_argument('--reset-time', type=float, default=1.0, help='오프셋 초기화에 걸리는 시간 [s]')
-    ap.add_argument('--run', help='결과 폴더 이름 (기본: --base-tag 또는 정책 폴더 이름)')
+    ap.add_argument('--run', help='결과 폴더 이름 (기본: --base-tag 또는 모델 폴더 이름)')
     ap.add_argument('--out', help='출력 폴더 (기본: --exp면 <실험>/runs/<run>/shared_kin, 아니면 '
                                   'outputs/scratch/shared_kin/<run>)')
     ap.add_argument('--jobs', type=int, default=1, help='병렬 프로세스 수')
@@ -346,9 +346,9 @@ def main(argv=None):
     try:
         tag, digest = identify(args.policy, args.base_tag)
     except ValueError as e:
-        sys.exit(f'기본 정책 확인 실패: {e}')
+        sys.exit(f'경로 오차 보정 모델 확인 실패: {e}')
     if not tag and os.path.isfile(args.policy):
-        print(f'주의: {args.policy}는 고정 기본 정책 목록에 없음 (sha256 {digest[:12]}…). 기록에는 해시를 남긴다.')
+        print(f'주의: {args.policy}는 고정한 경로 오차 보정 모델 목록에 없음 (sha256 {digest[:12]}…). 기록에는 해시를 남긴다.')
     run = args.run or tag or os.path.basename(os.path.dirname(os.path.abspath(args.policy))) or 'policy'
     out = args.out or str(paths.exp_dir(args.exp, 'runs') / run / 'shared_kin' if args.exp
                           else paths.scratch_dir('shared_kin', run))

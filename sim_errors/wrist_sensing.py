@@ -1,15 +1,15 @@
-"""렌더 손목 depth를 정책 관측(단면)으로 쓰는 센서 (numpy만 사용, Isaac 파이썬에서도 import).
+"""렌더 손목 depth를 모델 관측(단면)으로 쓰는 센서 (numpy만 사용, Isaac 파이썬에서도 import).
 
-지금까지 정책 실행기는 Isaac에서 돌려도 단면 관측을 계산 단면(part_errors.laser → section_fit: 실제 모재 면 위의 점을
+지금까지 모델 실행기는 Isaac에서 돌려도 단면 관측을 계산 단면(part_errors.laser → section_fit: 실제 모재 면 위의 점을
 직접 뽑아 평면 맞춤)으로 만들었다. 렌더 depth는 비교(compare_depth)에만 썼다. 최종 검증을 Isaac에서 하므로 관측도
 렌더 영상에서 나와야 한다 (docs/final-validation.md). 이 모듈이 그 경로를 맡는다.
 
   손목 카메라 렌더 depth (Isaac receiver --wrist-live, 또는 numpy 광선 추적)
-    → 찍은 순간 관절각의 FK × 카메라 장착 자세로 점군 (Isaac camera_params 자세는 첫 장에 멈춰 있어 쓰지 않음)
+    → 찍은 순간 관절각의 정기구학 × 카메라 장착 자세로 점군 (Isaac camera_params 자세는 첫 장에 멈춰 있어 쓰지 않음)
     → CloudSection.measure (compare_depth와 같은 단면 측정, 로봇이 아는 값만 씀)
-    → (측정 위치 진행도, 단면 5개) → 정책 단면 버퍼
+    → (측정 위치 진행도, 단면 5개) → 모델 단면 버퍼
 
-센서 종류 (정책 실행기 --sensor)
+센서 종류 (모델 실행기 --sensor)
 - computed (기본): 예전과 같은 계산 단면. 이 모듈을 쓰지 않는다.
 - render: Isaac receiver가 --wrist-live로 찍어 둔 손목 depth 파일을 받는다 (IsaacWristFeed). Isaac 실행기 전용.
 - raycast: numpy 광선 추적으로 모재 메시와 가접 캡슐(receiver와 같은 모양)의 이상적 depth를 만든다 (RaycastWristFeed).
@@ -74,7 +74,7 @@ def load_live(path: str) -> dict:
 
 # ----------------------------------------------------------------------------- 단면 측정
 class WristSensor:
-    """렌더 손목 depth 장 → (측정 위치 진행도, 단면 (5,) [m, rad]) 대기열. 정책 구동기가 pop()으로 꺼낸다.
+    """렌더 손목 depth 장 → (측정 위치 진행도, 단면 (5,) [m, rad]) 대기열. 모델 구동기가 pop()으로 꺼낸다.
 
     start(scn, fk)는 에피소드마다 (모재 배치·이음매 경로 모듈 반영 뒤) 부른다. fk(q) → 토치 팁(툴) 4×4 자세.
     noise_mm·stereo·dropout은 depth 노이즈 (compare_depth와 같은 모델)."""
@@ -116,7 +116,7 @@ class WristSensor:
         if res['ok']:
             self.stats['ok'] += 1
             # 가접이 측정 위치의 뿌리를 덮어 틈새가 안 보이면(가장 낮은 웹 점 = 가접 높이) 직전에 본 틈새를 이어 쓴다.
-            # 계산 단면은 가접 아래 실제 틈새를 내고, 정책은 그것으로 학습했다.
+            # 계산 단면은 가접 아래 실제 틈새를 내고, 모델은 그것으로 학습했다.
             if res.get('gap_hidden') and self.last_gap is not None:
                 sec[2] = self.last_gap
                 self.stats['gap_held'] += 1
@@ -148,7 +148,7 @@ class IsaacWristFeed(WristSensor):
 
     def start(self, scn: dict, fk=None, seed: int | None = None) -> None:
         if fk is None:
-            raise ValueError('렌더 센서는 관절 FK가 필요합니다 (fk(q) → 토치 팁 자세)')
+            raise ValueError('렌더 센서는 관절 정기구학이 필요합니다 (fk(q) → 토치 팁 자세)')
         super().start(scn, fk, seed)
         self.last_seq = None
 
@@ -236,7 +236,7 @@ class RaycastWristFeed(WristSensor):
 def add_args(ap, kinds=SENSORS) -> None:
     g = ap.add_argument_group('단면 센서 (docs/final-validation.md)')
     g.add_argument('--sensor', choices=kinds, default='computed',
-                   help='정책 단면 관측: computed = 계산 단면(기본, 예전과 같음), '
+                   help='모델 단면 관측: computed = 계산 단면(기본, 예전과 같음), '
                         + ('render = Isaac 렌더 손목 depth (receiver --wrist-live 필요), ' if 'render' in kinds else '')
                         + ('raycast = numpy 광선 추적 depth' if 'raycast' in kinds else ''))
     g.add_argument('--render-noise-mm', type=float, default=0.0, help='렌더 depth에 넣을 고정 노이즈 표준편차 [mm]')

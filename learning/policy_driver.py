@@ -1,16 +1,16 @@
-"""학습 정책이 토치를 모는 구동기와 그 기록의 닫힌 루프 오차 (numpy만 사용, 정책 객체는 밖에서 받음).
+"""학습 모델이 토치를 모는 구동기와 그 기록의 닫힌 루프 오차 (numpy만 사용, 모델 객체는 밖에서 받음).
 
-Isaac 정책 실행기(sim_bridge/policy_to_sim.py)가 규칙 전문가 자리에 넣는다. 한 주기 흐름은 운동학 닫힌 루프
-(learning.evaluate.closed_loop)와 같다: 단면 측정을 버퍼에 쌓고, 10 Hz마다 관측을 만들어 정책 행동(보정 4 + 속도·
-위빙)을 받고, 추정 경로 + 보정 + 위빙으로 토치 목표를 만든 뒤 정책 속도로 진행도를 올린다. 다른 점은 관측의
-토치 자세가 명령이 아니라 실측(Isaac 관절 실측의 FK)이라는 것 하나다.
+Isaac 모델 실행기(sim_bridge/policy_to_sim.py)가 규칙 전문가 자리에 넣는다. 한 주기 흐름은 운동학 닫힌 루프
+(learning.evaluate.closed_loop)와 같다: 단면 측정을 버퍼에 쌓고, 10 Hz마다 관측을 만들어 모델 행동(보정 4 + 속도·
+위빙)을 받고, 추정 경로 + 보정 + 위빙으로 토치 목표를 만든 뒤 모델 속도로 진행도를 올린다. 다른 점은 관측의
+토치 자세가 명령이 아니라 실측(Isaac 관절 실측의 정기구학)이라는 것 하나다.
 
 기록(Recorder)에는 전문가 기록 필드에 더해 policy_c(보정 명령 [mm, mm, deg, deg]), policy_weave(위빙 좌우 [mm]),
 policy_action(행동 7개)을 남긴다. e, rotvec, gap, tack은 그 진행도의 정답이라, 이 기록은 나중에 개입·DAgger 데이터로도 쓸 수 있다.
 
 오차(episode_metrics)는 두 가지로 낸다.
-- 측정: 실측 토치(FK) − 실제 이음매. 좌우는 명령한 위빙을 뺀다. Isaac 관절 추종 오차가 들어간 실제 닫힌 루프 오차.
-- 명령: 정책 보정 명령 − 실제 이음매. 운동학 평가와 같은 정의라 둘을 바로 비교할 수 있다.
+- 측정: 실측 토치(정기구학) − 실제 이음매. 좌우는 명령한 위빙을 뺀다. Isaac 관절 추종 오차가 들어간 실제 닫힌 루프 오차.
+- 명령: 모델 보정 명령 − 실제 이음매. 운동학 평가와 같은 정의라 둘을 바로 비교할 수 있다.
 """
 from __future__ import annotations
 
@@ -26,14 +26,14 @@ from .features import FPS, SectionBuffer, fill_prescan, make_obs, torch_offset
 
 
 class PolicyDriver:
-    """정책으로 토치 목표를 낸다. ScriptedExpert.step과 같은 필드의 dict를 돌려줘 expert_to_sim.run_episode에 그대로 들어간다.
+    """모델로 토치 목표를 낸다. ScriptedExpert.step과 같은 필드의 dict를 돌려줘 expert_to_sim.run_episode에 그대로 들어간다.
 
     expert: 같은 모재 모델의 규칙 전문가 (용접 구간만). 토치 롤 기준(홈 자세)과 시작 자세, 속도·위빙 규칙(비교용)만 빌린다."""
 
     def __init__(self, policy, model: PartErrorModel, expert: ScriptedExpert, sensor_seed: int = 0,
                  fps: int = FPS, warn=print, sensor=None):
         if not expert.weld_only:
-            raise ValueError('정책 실행은 용접 구간만 담은 시나리오(episode.weld_only, make_scenarios --batch)만 지원합니다')
+            raise ValueError('모델 실행은 용접 구간만 담은 시나리오(episode.weld_only, make_scenarios --batch)만 지원합니다')
         self.policy, self.m, self.ex = policy, model, expert
         self.sensor = sensor        # sim_errors.wrist_sensing 센서 (렌더·광선 추적 손목 depth). None = 계산 단면
         self.section_fresh = True   # 마지막 sense()에서 새 단면 측정이 있었나 (렌더 센서는 장을 받은 주기만 참)
@@ -44,7 +44,7 @@ class PolicyDriver:
         self.v_nom = self.cfg['travel_speed_mm_s']
         self.buf = SectionBuffer(model.L)
         if getattr(policy, 'cfg', {}).get('prescan', False) and not fill_prescan(self.buf, model, self.rng):
-            warn('경고: 정책은 시작 구간 스캔으로 학습했는데 시나리오에 스캔 설정(sensors.prescan)이 없음')
+            warn('경고: 모델은 시작 구간 스캔으로 학습했는데 시나리오에 스캔 설정(sensors.prescan)이 없음')
         if hasattr(policy, 'bind'):
             policy.bind(model.scn)
         policy.reset()
@@ -83,7 +83,7 @@ class PolicyDriver:
         for s_meas, sec in got:
             self.buf.add(s_meas, sec)
             laser = sec
-        # 이번 주기에 이음매 안을 본 새 장이 없으면 단면 분실이 아니라 측정 사이 (상태기계 seam_lost 판정용)
+        # 이번 주기에 이음매 안을 본 새 장이 없으면 단면 분실이 아니라 측정 사이 (용접 단계 전이 모듈 seam_lost 판정용)
         self.section_fresh = any(0.0 <= s_meas <= 1.0 for s_meas, _ in got)
         return laser
 
@@ -117,7 +117,7 @@ class PolicyDriver:
 
 
 def episode_metrics(rows: dict, scn: dict, start_zone_mm: float = 30.0) -> dict:
-    """정책 실행 기록 → 닫힌 루프 오차. 키는 learning.evaluate.closed_loop과 같고(측정 기준), 명령 기준은 cmd_ 접두사.
+    """모델 실행 기록 → 닫힌 루프 오차. 키는 learning.evaluate.closed_loop과 같고(측정 기준), 명령 기준은 cmd_ 접두사.
     track_p95_mm: 실측 팁과 보낸 목표 사이 거리 95%, lag_mm: 실측 팁이 이음매 방향으로 명령보다 뒤진 평균,
     lateral_center: 위빙 한 주기 이동 평균한 측정 좌우 오차 RMS (위빙을 늦게 따라가 생기는 흔들림을 뺀 중심선 오차)."""
     model = PartErrorModel(scn)

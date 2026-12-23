@@ -1,10 +1,10 @@
-"""공유 제어: 고정한 기본 정책이 용접하는 동안 사람이 리더 암으로 보정을 더한다 (numpy만 사용).
+"""공유 제어: 고정한 경로 오차 보정 모델이 용접하는 동안 사람이 리더 암으로 보정을 더한다 (numpy만 사용).
 
-docs/architecture.md "사람 개입"의 구현이다. 로봇 목표 보정 = 기본 정책 + 잔차 모델 + 사람 보정 (이음매 좌표계,
+docs/architecture.md "공유 제어"의 구현이다. 로봇 목표 보정 = 경로 오차 보정 모델 + 잔차 모델 + 공유 제어 보정 (이음매 좌표계,
 [좌우 mm, 높이 mm, 작업각 deg, 진행각 deg]). 진행 속도와 위빙은 모델이 맡는다.
 
 - HumanCorrection: 클러치·유지 오프셋·초기화 버튼 규칙. 매 제어 주기 리더 포즈와 버튼 상태를 넣으면 지금 적용할
-  사람 보정을 낸다.
+  공유 제어 보정을 낸다.
   - 클러치 ON 순간의 리더 포즈를 기준으로, 그 뒤 리더 변화량(live)을 이음매 좌표로 바꿔 더한다.
   - 클러치를 놓으면 그때의 보정을 유지 오프셋(held)으로 남긴다. 다시 누르면 유지 오프셋 위에 더한다.
   - 초기화 버튼: 유지 오프셋을 reset_time 동안 일정 속도로 0까지 줄인다 (클러치 중이면 그때까지의 변화량도
@@ -14,15 +14,15 @@ docs/architecture.md "사람 개입"의 구현이다. 로봇 목표 보정 = 기
 - leader_delta: 리더 포즈 변화 → 이음매 좌표 보정 (축척·축별 비율 적용 전 원시값 6개도 돌려준다).
   리더 베이스 축을 이음매 좌표(x 진행, y 좌우, z 높이)에 R_ls로 바로 대응시킨다. 파이프처럼 이음매 방향이
   돌아도 리더를 위로 들면 모재에서 멀어진다.
-- SharedDriver: learning.policy_driver.PolicyDriver에 사람 보정과 (선택) 잔차 모델을 더한 구동기.
-  잔차 + 사람 보정 합계를 다시 축별 한도로 자르고 변화율을 제한한다 (docs/residual-imitation.md "안전 제한" 4·5).
+- SharedDriver: learning.policy_driver.PolicyDriver에 공유 제어 보정과 (선택) 잔차 모델을 더한 구동기.
+  잔차 + 공유 제어 보정 합계를 다시 축별 한도로 자르고 변화율을 제한한다 (docs/residual-imitation.md "보정 한도" 4·5).
   잔차 사건(에피소드 시작, 오프셋 초기화 버튼, 진행도 건너뜀, 잔차 끄기·켜기)에 잔차 모델의 reset()을 부른다.
   오프셋 초기화 버튼은 사람 몫만 지운다 (기본 residual_off_s = 0. 2026-12-17 사용자 결정, 예전 규칙은 residual_off_s = 3).
   잔차를 끄는 것은 따로: residual_enabled()가 False인 동안 잔차를 0으로 내린다 (1초 램프, 다시 켤 때까지).
   기록에 잔차 학습 정답과 개입 표시를 남긴다 (아래 RECORD_FIELDS).
   human_input에 wants_context = True가 있으면 매 주기 문맥(진행도, 토치 포즈, 정답 경로 대비 토치 어긋남)을 넘긴다
   (가상 작업자 learning/virtual_operator.py).
-- residual_frames: 공유 제어 기록 → 잔차 모델 학습 프레임 (정책 주기 10 Hz, 정답 = 기본 정책 위에 실제로 적용된
+- residual_frames: 공유 제어 기록 → 잔차 모델 학습 프레임 (모델 주기 10 Hz, 정답 = 경로 오차 보정 모델 위에 실제로 적용된
   보정, 보정 직전 구간 제외 표시). chunk_labels: 프레임 정답 → 앞으로 H스텝 묶음 정답과 빈 칸 표시.
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ RESIDUAL_EVENTS = {'start': 1, 'reset': 2, 's_jump': 3, 'off': 4, 'on': 5}   # �
 # 공유 제어 기록에 더하는 필드 (주기마다 한 행)
 RECORD_FIELDS = {
     'policy_c': '로봇이 실제로 쓴 보정 합계 = base_c + shared_c [mm, mm, deg, deg] (평가의 명령 오차 기준)',
-    'base_c': '고정한 기본 정책 보정 출력',
+    'base_c': '고정한 경로 오차 보정 모델 보정 출력',
     'residual_c': '쓴 잔차 = residual_raw × residual_scale (없으면 0)',
     'residual_raw': '잔차 모델 원시 출력 (10 Hz마다 새 값, 없으면 0)',
     'residual_pre': '잔차 실행기의 게이트·퍼짐 축소 전 값 (실행기가 pre를 내면, 아니면 residual_raw와 같음)',
@@ -52,8 +52,8 @@ RECORD_FIELDS = {
     'residual_scale': '잔차 배율 0~1 (작업자가 잔차를 끈 동안, 또는 residual_off_s > 0이면 오프셋 초기화 뒤 그 시간 동안 0, 1초 램프)',
     'residual_enabled': '작업자 잔차 스위치 (False = 작업자가 잔차를 끔)',
     'residual_event': '이 주기의 잔차 사건 1 = 에피소드 시작, 2 = 오프셋 초기화, 3 = 진행도 건너뜀, 4 = 잔차 끔, 5 = 잔차 켬 (0 = 없음)',
-    'human_c': '적용 중인 사람 보정 = 유지 오프셋 + 클러치 중 변화량 (초기화 뒤 0)',
-    'shared_c': '기본 정책 위에 실제로 더한 보정 = residual_c + human_c를 한도로 자르고 변화율을 제한한 값. 잔차 모델 정답',
+    'human_c': '적용 중인 공유 제어 보정 = 유지 오프셋 + 클러치 중 변화량 (초기화 뒤 0)',
+    'shared_c': '경로 오차 보정 모델 위에 실제로 더한 보정 = residual_c + human_c를 한도로 자르고 변화율을 제한한 값. 잔차 모델 정답',
     'shared_clip': '합계 한도에 잘린 양 = residual_c + human_c − 한도 안 값',
     'human_held': '유지 오프셋',
     'human_live': '이번 클러치 중 변화량 (축척·비율 적용 뒤, 한도 전)',
@@ -63,8 +63,8 @@ RECORD_FIELDS = {
     'reset_event': '이 주기에 초기화 버튼이 눌림',
     'leader_ok': '리더 포즈를 읽음',
     'leader_aux': '리더 그리퍼 값 0(닫힘)~1(열림), 없으면 nan',
-    'policy_tick': '이 주기에 기본 정책을 새로 불렀음 (10 Hz)',
-    'obs': '정책 관측 61개 (OBS_NAMES 순서, policy_tick 주기만 값, 나머지 nan)',
+    'policy_tick': '이 주기에 경로 오차 보정 모델을 새로 불렀음 (10 Hz)',
+    'obs': '모델 관측 61개 (OBS_NAMES 순서, policy_tick 주기만 값, 나머지 nan)',
 }
 
 
@@ -77,7 +77,7 @@ def leader_delta(T: np.ndarray, T0: np.ndarray, R_ls: np.ndarray) -> np.ndarray:
 
 
 class HumanCorrection:
-    """클러치·유지 오프셋·초기화 버튼 → 적용 사람 보정 [좌우 mm, 높이 mm, 작업각 deg, 진행각 deg].
+    """클러치·유지 오프셋·초기화 버튼 → 적용 공유 제어 보정 [좌우 mm, 높이 mm, 작업각 deg, 진행각 deg].
 
     pos_scale, ang_scale: 리더 변화 → 토치 보정 축척 (0.1이면 리더 10 mm = 토치 1 mm).
     gain: 축별 사람 권한 비율 0~1 (0이면 그 축은 사람이 못 바꿈).
@@ -120,7 +120,7 @@ class HumanCorrection:
         self.anchor = None
 
     def step(self, dt: float, T_leader: np.ndarray | None, clutch: bool, reset: bool = False) -> np.ndarray:
-        """한 주기. T_leader: 리더 끝 포즈 4x4 (못 읽으면 None). 반환: 적용 사람 보정 (4,)."""
+        """한 주기. T_leader: 리더 끝 포즈 4x4 (못 읽으면 None). 반환: 적용 공유 제어 보정 (4,)."""
         if reset:
             self._fold()
             self.reset_rate = np.abs(self.held) / max(self.reset_time, 1e-6)
@@ -147,14 +147,14 @@ class HumanCorrection:
 
 
 class SharedDriver(PolicyDriver):
-    """기본 정책 + 잔차 + 사람 보정으로 토치를 모는 구동기 (PolicyDriver와 같은 step 인터페이스).
+    """경로 오차 보정 모델 + 잔차 + 공유 제어 보정으로 토치를 모는 구동기 (PolicyDriver와 같은 step 인터페이스).
 
     human_input(): 매 주기 불러 (T_leader 4x4 또는 None, clutch, reset_pressed, aux 또는 None)를 받는다.
       human_input.wants_context가 참이면 human_input(ctx)로 부른다. ctx: t, dt, s, length [m], T_torch(지금 토치 포즈),
       c(지금 토치에 걸린 보정 합계), base_c, human_c, human_held, shared_c, truth(정답 보정, 특권 정보),
       err = c − truth (토치 중심이 실제 이음매에서 어긋난 양) [mm, mm, deg, deg].
       human_input.record()가 있으면 그 dict를 매 주기 기록에 더한다.
-    residual(obs, base_c) → 보정 4개, 또는 dict {'c': 4개, 'gate': 확률, 'spread': 4개} (없으면 0). 기본 정책과 같은
+    residual(obs, base_c) → 보정 4개, 또는 dict {'c': 4개, 'gate': 확률, 'spread': 4개} (없으면 0). 경로 오차 보정 모델과 같은
       10 Hz로 부른다. reset()이 있으면 잔차 사건마다 부른다 (묶음 버퍼 비우기).
     residual_off_s: 오프셋 초기화 버튼 뒤 잔차를 끄는 시간 [s]. 기본 0 = 초기화는 사람 몫만 지움 (3이면 예전 규칙).
     residual_enabled(): 매 주기 불러 False면 잔차를 끈다 (작업자 잔차 끄기 키). 없으면 늘 켬.
@@ -293,7 +293,7 @@ def weld_phase_rows(rows: dict) -> dict:
 
 
 def intervention_stats(rows: dict) -> dict:
-    """공유 제어 기록 하나의 개입 요약: 클러치 횟수·시간 비율, 초기화 횟수, 사람 보정 최대·RMS, 보정이 남은 비율.
+    """공유 제어 기록 하나의 개입 요약: 클러치 횟수·시간 비율, 초기화 횟수, 공유 제어 보정 최대·RMS, 보정이 남은 비율.
     전체 사이클 기록은 용접 단계 행만 본다. 용접 전에 끝난 기록(대기 중 비상정지·건너뜀)은 사람 필드가 없어 모두 0."""
     rows = weld_phase_rows(rows)
     if 'clutch' not in rows or 'human_c' not in rows:
@@ -313,10 +313,10 @@ def intervention_stats(rows: dict) -> dict:
 
 
 def residual_frames(rows: dict, pre_drop_s: float = 2.0) -> dict:
-    """공유 제어 기록 → 잔차 학습 프레임 (기본 정책을 부른 10 Hz 주기만).
+    """공유 제어 기록 → 잔차 학습 프레임 (경로 오차 보정 모델을 부른 10 Hz 주기만).
 
-    반환: obs (n,61), base_c (n,4), label (n,4) = 그 주기에 기본 정책 위에 실제로 적용된 보정
-    = 잔차 출력 + 적용 사람 보정 (유지 오프셋 포함, 초기화 뒤 사람 몫은 0). 잔차 없이 모은 기록은 사람 보정과 같고,
+    반환: obs (n,61), base_c (n,4), label (n,4) = 그 주기에 경로 오차 보정 모델 위에 실제로 적용된 보정
+    = 잔차 출력 + 적용 공유 제어 보정 (유지 오프셋 포함, 초기화 뒤 사람 몫은 0). 잔차 없이 모은 기록은 공유 제어 보정과 같고,
     잔차를 켜고 모은 기록은 사람이 잔차 위에 더한 값까지 합친다 (docs/residual-imitation.md "정답").
     기록에 shared_c(합계 한도·변화율 제한 뒤 값)가 있으면 그것이 정답이다 (없는 옛 기록은 residual_c + human_c).
     residual_c (n,4) 그 주기의 잔차 출력 (기록에 없으면 0), clutch (n,), human (n,) 정답이 0이 아님,

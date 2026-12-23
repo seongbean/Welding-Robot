@@ -264,7 +264,7 @@ def test_joint_park_lowered_when_out_of_reach(scn):
     assert drv.park_lift_used_mm == pytest.approx(30.0)                # 10 mm씩 올려 닿는 가장 높은 곳
     assert drv.approach_height_used_mm == pytest.approx(30.0)          # 스캔 높이도 그만큼
     why, drv, _ = _run_joint_cycle(scn, max_lift_mm=15.0)
-    assert why.startswith('대기 위치 IK 실패')
+    assert why.startswith('대기 위치 역기구학 실패')
 
 
 def test_joint_stop_before_part_goes_home(scn):
@@ -277,7 +277,7 @@ def test_joint_stop_before_part_goes_home(scn):
 
 
 def test_wait_before_trigger_not_in_time_limit(scn):
-    """사람이 s를 늦게 눌러도 시작 전 대기 시간은 사이클 시간 한도(t_max)에 들어가지 않는다 (Isaac 사람 세션에서 대기만 하다 timeout)."""
+    """사람이 s를 늦게 눌러도 시작 전 대기 시간은 사이클 시간 한도(t_max)에 들어가지 않는다 (Isaac 작업자 시험에서 대기만 하다 timeout)."""
     from weld_cycle.driver import CycleDriver
     from weld_cycle.run_kinematic import make_weld
 

@@ -1,11 +1,11 @@
 """잔차 모델 신경망 (torch). learning/train_residual.py가 학습하고 learning/residual_policy.py가 실행한다.
 
 docs/residual-imitation.md "후보 A·B"와 "평가 계획"의 모델 넷을 같은 입력·정답으로 둔다.
-- 입력 x: 한 정책 주기(10 Hz)의 [관측 57개(section, profile, progress, mode; 토치 자세 뺌) + base_c 4개] = 61개,
+- 입력 x: 한 모델 주기(10 Hz)의 [관측 57개(section, profile, progress, mode; 토치 자세 뺌) + base_c 4개] = 61개,
   학습 세트 평균·표준편차로 정규화. Diffusion만 직전 주기까지 2프레임 (B, 2, 61), 나머지는 (B, 1, 61).
 - 정답 y: 앞으로 H 주기의 잔차 4축 (좌우, 높이, 작업각, 진행각)을 축별 한도(±5 mm, ±10°)로 나눠 [-1, 1].
   mask (B, H)가 거짓인 칸은 손실에서 뺀다 (에피소드 끝 너머, 클러치 직전 제외 구간).
-- 게이트 g: 그 주기 정답이 0이 아님 (기본 정책 위에 보정이 걸려 있음), 이진 분류.
+- 게이트 g: 그 주기 정답이 0이 아님 (경로 오차 보정 모델 위에 보정이 걸려 있음), 이진 분류.
 
 모델 (MODELS)
 - mlp: 프레임 하나 → 1스텝 (지금 설계의 MLP 잔차, R1).
